@@ -17,7 +17,7 @@ interface CachedProxyPayload {
   bodyBase64: string;
 }
 
-const proxyInflight = new Map<string, Promise<{ status: number; headers: Record<string, string>; body: Uint8Array }>>();
+const proxyInflight = new Map<string, Promise<ProxyResult>>();
 
 const FLIX_IMAGE_SEGMENT_XOR_KEY = Uint8Array.from([
   157, 42, 241, 71, 179, 142, 92, 112,
@@ -43,52 +43,123 @@ export function decryptFlixManifest(bodyBuffer: Buffer, playlistKey?: string): s
   return trimmed;
 }
 
+// Some hosts wrap MPEG-TS segments in a fake WebP/PNG header (optionally XOR'd).
+// Detection needs at most the first FLIX_HEADER_PEEK_BYTES bytes.
+const FLIX_HEADER_PEEK_BYTES = 13;
+
+function detectFlixImageWrapper(head: Uint8Array): { offset: number; needsXor: boolean } {
+  const isWebp =
+    head.length > 12 &&
+    head[0] === 0x52 &&
+    head[1] === 0x49 &&
+    head[2] === 0x46 &&
+    head[3] === 0x46 &&
+    head[8] === 0x57 &&
+    head[9] === 0x45 &&
+    head[10] === 0x42 &&
+    head[11] === 0x50;
+
+  const isPng =
+    head.length > 8 &&
+    head[0] === 0x89 &&
+    head[1] === 0x50 &&
+    head[2] === 0x4e &&
+    head[3] === 0x47 &&
+    head[4] === 0x0d &&
+    head[5] === 0x0a &&
+    head[6] === 0x1a &&
+    head[7] === 0x0a;
+
+  if (isWebp) return { offset: 12, needsXor: head[12] !== 0x47 };
+  if (isPng) return { offset: 8, needsXor: head[8] !== 0x47 };
+  return { offset: 0, needsXor: false };
+}
+
+function xorFlixChunk(chunk: Uint8Array, position: number): Uint8Array {
+  const out = new Uint8Array(chunk);
+  const keyLen = FLIX_IMAGE_SEGMENT_XOR_KEY.length;
+  for (let i = 0; i < out.length; i++) {
+    out[i] ^= FLIX_IMAGE_SEGMENT_XOR_KEY[(position + i) % keyLen];
+  }
+  return out;
+}
+
 export function unwrapFlixImageSegment(bodyBuffer: Buffer): {
   body: Buffer;
   unwrapped: boolean;
 } {
-  let offset = 0;
-  let needsXor = false;
-
-  const isWebp =
-    bodyBuffer.length > 12 &&
-    bodyBuffer[0] === 0x52 &&
-    bodyBuffer[1] === 0x49 &&
-    bodyBuffer[2] === 0x46 &&
-    bodyBuffer[3] === 0x46 &&
-    bodyBuffer[8] === 0x57 &&
-    bodyBuffer[9] === 0x45 &&
-    bodyBuffer[10] === 0x42 &&
-    bodyBuffer[11] === 0x50;
-
-  const isPng =
-    bodyBuffer.length > 8 &&
-    bodyBuffer[0] === 0x89 &&
-    bodyBuffer[1] === 0x50 &&
-    bodyBuffer[2] === 0x4e &&
-    bodyBuffer[3] === 0x47 &&
-    bodyBuffer[4] === 0x0d &&
-    bodyBuffer[5] === 0x0a &&
-    bodyBuffer[6] === 0x1a &&
-    bodyBuffer[7] === 0x0a;
-
-  if (isWebp) {
-    offset = 12;
-    needsXor = bodyBuffer[offset] !== 0x47;
-  } else if (isPng) {
-    offset = 8;
-    needsXor = bodyBuffer[offset] !== 0x47;
-  }
-
+  const { offset, needsXor } = detectFlixImageWrapper(bodyBuffer);
   if (!offset) return { body: bodyBuffer, unwrapped: false };
 
-  const out = Buffer.from(bodyBuffer.subarray(offset));
-  if (needsXor) {
-    for (let i = 0; i < out.length; i++) {
-      out[i] ^= FLIX_IMAGE_SEGMENT_XOR_KEY[i % FLIX_IMAGE_SEGMENT_XOR_KEY.length];
+  const payload = bodyBuffer.subarray(offset);
+  const out = needsXor ? Buffer.from(xorFlixChunk(payload, 0)) : Buffer.from(payload);
+  return { body: out, unwrapped: true };
+}
+
+/**
+ * Pass a video segment through as it downloads instead of buffering it whole.
+ * Reads just enough of the start to detect (and strip) a fake image wrapper,
+ * then forwards every following chunk as soon as it arrives.
+ */
+async function streamSegment(
+  body: ReadableStream<Uint8Array>,
+): Promise<{ stream: ReadableStream<Uint8Array>; unwrapped: boolean }> {
+  const reader = body.getReader();
+  const headChunks: Uint8Array[] = [];
+  let headLength = 0;
+  let upstreamDone = false;
+
+  while (headLength < FLIX_HEADER_PEEK_BYTES) {
+    const { done, value } = await reader.read();
+    if (done) {
+      upstreamDone = true;
+      break;
+    }
+    if (value?.byteLength) {
+      headChunks.push(value);
+      headLength += value.byteLength;
     }
   }
-  return { body: out, unwrapped: true };
+
+  const head = Buffer.concat(headChunks);
+  const { offset, needsXor } = detectFlixImageWrapper(head);
+  let position = 0;
+  const transform = (chunk: Uint8Array): Uint8Array => {
+    if (!needsXor) return chunk;
+    const out = xorFlixChunk(chunk, position);
+    position += chunk.byteLength;
+    return out;
+  };
+  const first = transform(head.subarray(offset));
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      if (first.byteLength) controller.enqueue(first);
+      if (upstreamDone) controller.close();
+    },
+    async pull(controller) {
+      const { done, value } = await reader.read();
+      if (done) {
+        controller.close();
+        return;
+      }
+      if (value?.byteLength) controller.enqueue(transform(value));
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+
+  return { stream, unwrapped: offset > 0 };
+}
+
+interface ProxyResult {
+  status: number;
+  headers: Record<string, string>;
+  body?: Uint8Array;
+  // Set for streamed video segments; a stream can only be read once, so these
+  // results are never shared between concurrent requests.
+  stream?: ReadableStream<Uint8Array>;
 }
 
 export async function handleHlsProxyRequest(
@@ -147,20 +218,19 @@ export async function handleHlsProxyRequest(
   if (proxyInflight.has(cacheKey)) {
     try {
       const shared = await proxyInflight.get(cacheKey)!;
-      return new Response(new Uint8Array(shared.body), {
-        status: shared.status,
-        headers: shared.headers,
-      });
+      if (shared.body) {
+        return new Response(new Uint8Array(shared.body), {
+          status: shared.status,
+          headers: shared.headers,
+        });
+      }
+      // Streamed segment: fetch our own copy below.
     } catch {
       // Fall through if shared request failed
     }
   }
 
-  const workPromise = (async (): Promise<{
-    status: number;
-    headers: Record<string, string>;
-    body: Uint8Array;
-  }> => {
+  const workPromise = (async (): Promise<ProxyResult> => {
     const targetUri = new URL(targetUrl);
     const origin = targetUri.origin;
 
@@ -235,7 +305,6 @@ export async function handleHlsProxyRequest(
 
     const contentType = (response.headers.get("content-type") || "").toLowerCase();
     const urlWithoutQuery = targetUrl.split("?")[0];
-    const rawBuffer = Buffer.from(await response.arrayBuffer());
 
     const isM3u8Candidate =
       Boolean(playlistKey) ||
@@ -243,6 +312,36 @@ export async function handleHlsProxyRequest(
       contentType.includes("mpegurl") ||
       contentType.includes("x-mpegurl") ||
       contentType.includes("vnd.apple.mpegurl");
+
+    const isSubtitle =
+      urlWithoutQuery.endsWith(".vtt") ||
+      urlWithoutQuery.endsWith(".srt") ||
+      urlWithoutQuery.endsWith(".ass") ||
+      contentType.includes("vtt");
+
+    // Small non-video responses (encryption keys etc.) stay buffered so they can be cached.
+    const declaredLength = Number(response.headers.get("content-length"));
+    const isSmallAsset =
+      !contentType.includes("video/") &&
+      Number.isFinite(declaredLength) &&
+      declaredLength > 0 &&
+      declaredLength <= MAX_REDIS_CACHE_BYTES;
+
+    if (!isM3u8Candidate && !isSubtitle && !isSmallAsset && response.body) {
+      const { stream, unwrapped } = await streamSegment(response.body);
+      const headers: Record<string, string> = {
+        ...CORS_PNA_HEADERS,
+        "Content-Type": unwrapped ? "video/mp2t" : contentType || "application/octet-stream",
+        "Cache-Control": "public, max-age=3600",
+      };
+      const upstreamLength = response.headers.get("content-length");
+      if (!unwrapped && upstreamLength && !response.headers.get("content-encoding")) {
+        headers["Content-Length"] = upstreamLength;
+      }
+      return { status: 200, headers, stream };
+    }
+
+    const rawBuffer = Buffer.from(await response.arrayBuffer());
 
     const buildProxyUrl = (absUrl: string, includePlaylistKey: boolean = false) => {
       const params = new URLSearchParams();
@@ -363,7 +462,7 @@ export async function handleHlsProxyRequest(
   proxyInflight.set(cacheKey, workPromise);
   try {
     const result = await workPromise;
-    return new Response(new Uint8Array(result.body), {
+    return new Response(result.stream ?? new Uint8Array(result.body ?? new Uint8Array()), {
       status: result.status,
       headers: result.headers,
     });
@@ -376,6 +475,8 @@ export async function handleHlsProxyRequest(
       },
     );
   } finally {
-    proxyInflight.delete(cacheKey);
+    if (proxyInflight.get(cacheKey) === workPromise) {
+      proxyInflight.delete(cacheKey);
+    }
   }
 }

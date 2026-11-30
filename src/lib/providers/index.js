@@ -13,10 +13,10 @@ import animedunyaHandler           from "./providers/animedunya.js";
 import animeonsenHandler           from "./providers/animeonsen.js";
 import anipmHandler                from "./providers/anipm.js";
 import { getEpisodesResponse, getFilteredEpisodesResponse } from "./core/episode-cache.js";
-import { resolveProviders }         from "./core/episode-strategy.js";
+import { resolveProviders, hasTimedOutProviders } from "./core/episode-strategy.js";
 import { getAsync, setAsync, isFresh, mapTTL, WATCH_TTL, _CACHE_ENABLED } from "./core/smartcache.js";
 
-function json(data, status = 200) {
+function json(data, status = 200, cacheControl = "public, max-age=300") {
   return new Response(JSON.stringify(data, null, 2), {
     status,
     headers: {
@@ -25,9 +25,15 @@ function json(data, status = 200) {
       "Access-Control-Allow-Methods": "GET, OPTIONS",
       "Access-Control-Allow-Headers": "*",
       "Access-Control-Allow-Private-Network": "true",
-      "Cache-Control": "public, max-age=300",
+      "Cache-Control": cacheControl,
     },
   });
+}
+
+// Episode lists missing providers that timed out must not be cached by the
+// browser, so a reload picks up those providers once they finish.
+function episodesJson(data) {
+  return hasTimedOutProviders(data) ? json(data, 200, "no-store") : json(data);
 }
 
 function rewriteRequest(request, newPath) {
@@ -240,7 +246,7 @@ export default {
       try {
         const data = await getFilteredEpisodesResponse(anilistId, resolved, includeMap);
         if (unknown.length) data._unknownProviders = unknown;
-        return json(data);
+        return episodesJson(data);
       } catch (e) {
         return json({ error: e.message }, 500);
       }
@@ -250,7 +256,7 @@ export default {
     if (m) {
       const anilistId = m[1];
       try {
-        return json(await getEpisodesResponse(anilistId, env));
+        return episodesJson(await getEpisodesResponse(anilistId, env));
       } catch (e) {
         return json({ error: e.message }, 500);
       }
