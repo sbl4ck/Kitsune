@@ -2,6 +2,30 @@ import { useState, useEffect } from "react";
 import { IWatchedAnime } from "@/types/watched-anime";
 import { WatchHistory } from "./use-get-bookmark";
 
+// Legacy (pre-v3) local watch history. Parsed once and shared by every card,
+// instead of each episode card JSON-parsing localStorage on mount.
+let legacyRaw: string | null | undefined;
+let legacyParsed: IWatchedAnime[] = [];
+
+function readLegacyWatched(): IWatchedAnime[] {
+  if (typeof window === "undefined") return [];
+  const raw = localStorage.getItem("watched");
+  if (raw === legacyRaw) return legacyParsed;
+  legacyRaw = raw;
+  try {
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) {
+      localStorage.removeItem("watched");
+      legacyParsed = [];
+    } else {
+      legacyParsed = parsed;
+    }
+  } catch {
+    legacyParsed = [];
+  }
+  return legacyParsed;
+}
+
 export const useHasAnimeWatched = (
   animeId: string,
   episodeId?: string,
@@ -10,42 +34,27 @@ export const useHasAnimeWatched = (
 ) => {
   const [hasWatchedAnime, setHasWatchedAnime] = useState(false);
   const [hasWatchedEpisode, setHasWatchedEpisode] = useState(false);
+  const hasRemoteHistory = !!watchedEpisodes && watchedEpisodes.length > 0;
 
   useEffect(() => {
-    const watchedDetails: Array<IWatchedAnime> =
-      JSON.parse(localStorage.getItem("watched") as string) || [];
-
-    if (!Array.isArray(watchedDetails)) {
-      localStorage.removeItem("watched");
-      return;
-    }
-
-    const anime = watchedDetails.find(
-      (watchedAnime) => watchedAnime.anime.id === animeId,
+    if (hasRemoteHistory) return;
+    const anime = readLegacyWatched().find(
+      (watchedAnime) => watchedAnime?.anime?.id === animeId,
     );
+    setHasWatchedAnime(!!anime);
+    setHasWatchedEpisode(
+      !!anime && !!episodeId && anime.episodes.includes(episodeId),
+    );
+  }, [animeId, episodeId, hasRemoteHistory]);
 
-    if (anime) {
-      setHasWatchedAnime(true); // Anime has been watched
-      if (episodeId) {
-        const episodeWatched = anime.episodes.includes(episodeId);
-        setHasWatchedEpisode(episodeWatched); // Set to true if the episode is watched
-      }
-    } else {
-      setHasWatchedAnime(false); // Anime has not been watched
-      setHasWatchedEpisode(false); // Episode has not been watched
-    }
-  }, [animeId, episodeId]);
-
-  if (watchedEpisodes && watchedEpisodes.length > 0) {
-    if (episodeId || episodeNumber !== undefined) {
-      const episodeWatched = watchedEpisodes.some(
-        (episode) =>
-          (episodeId && episode.episodeId === episodeId) ||
-          (episodeNumber !== undefined &&
-            Number(episode.episodeNumber) === Number(episodeNumber)),
-      );
-      return { hasWatchedAnime: true, hasWatchedEpisode: episodeWatched };
-    }
+  if (hasRemoteHistory && (episodeId || episodeNumber !== undefined)) {
+    const episodeWatched = watchedEpisodes!.some(
+      (episode) =>
+        (episodeId && episode.episodeId === episodeId) ||
+        (episodeNumber !== undefined &&
+          Number(episode.episodeNumber) === Number(episodeNumber)),
+    );
+    return { hasWatchedAnime: true, hasWatchedEpisode: episodeWatched };
   }
 
   return { hasWatchedAnime, hasWatchedEpisode };

@@ -15,7 +15,6 @@ import Hls from "hls.js";
 import { IEpisodeServers, IEpisodeSource, IEpisodes } from "@/types/episodes"; // Adjust path as needed
 import loadingImage from "@/assets/genkai.gif"; // Adjust path as needed
 import artplayerPluginHlsControl from "artplayer-plugin-hls-control";
-import artplayerPluginAmbilight from "artplayer-plugin-ambilight";
 import { cn } from "@/lib/utils";
 import { buildStreamProxyUrl } from "@/lib/local-proxy";
 import { useAuthStore } from "@/store/auth-store";
@@ -426,14 +425,51 @@ function KitsunePlayer({
             if (hlsInstanceRef.current) {
               hlsInstanceRef.current.destroy();
             }
-            const hls = new Hls();
+            const hls = new Hls({
+              enableWorker: true,
+              lowLatencyMode: false,
+              // Start on a sensible rendition instead of probing from the lowest.
+              abrEwmaDefaultEstimate: 2_000_000,
+              startFragPrefetch: true,
+              // Don't fetch renditions larger than the player can display.
+              capLevelToPlayerSize: true,
+              // Bounded buffers: smooth playback without unbounded memory growth
+              // over a full episode (hls.js keeps all played media by default).
+              maxBufferLength: 30,
+              maxMaxBufferLength: 90,
+              backBufferLength: 30,
+            });
+            let mediaRecoveries = 0;
+            let networkRecoveries = 0;
             hls.loadSource(url);
             hls.attachMedia(videoElement);
-            hls.on(Hls.Events.ERROR, (event, data) => {
-              if (data.fatal) {
-                console.error("Fatal HLS error encountered:", data);
-                if (onError) onError();
+            hls.on(Hls.Events.ERROR, (_event, data) => {
+              if (!data.fatal) return;
+              // Try to recover in place before giving up on this provider, so a
+              // transient hiccup doesn't switch servers mid-episode.
+              if (
+                data.type === Hls.ErrorTypes.MEDIA_ERROR &&
+                mediaRecoveries < 2
+              ) {
+                mediaRecoveries++;
+                hls.recoverMediaError();
+                return;
               }
+              const isManifestFailure =
+                data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR ||
+                data.details === Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT ||
+                data.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR;
+              if (
+                data.type === Hls.ErrorTypes.NETWORK_ERROR &&
+                !isManifestFailure &&
+                networkRecoveries < 1
+              ) {
+                networkRecoveries++;
+                hls.startLoad();
+                return;
+              }
+              console.error("Fatal HLS error encountered:", data);
+              if (onError) onError();
             });
             hlsInstanceRef.current = hls; // Store ref
             currentHlsInstanceForCleanup = hls; // Store for cleanup
@@ -473,14 +509,6 @@ function KitsunePlayer({
             title: "Audio",
             auto: "Auto",
           },
-        }),
-        artplayerPluginAmbilight({
-          // Configure Ambilight
-          blur: "30", // Use numbers
-          opacity: 0.8,
-          frequency: 10,
-          duration: 0.3,
-          zIndex: -1,
         }),
       ],
       settings: [

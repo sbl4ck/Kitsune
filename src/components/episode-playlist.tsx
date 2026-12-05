@@ -188,7 +188,7 @@ const EpisodePlaylist = ({
                   variant={"list"}
                   episode={episode}
                   animeId={animeId}
-                  watchedEpisodes={bookmarks?.[0].expand.watchHistory}
+                  watchedEpisodes={bookmarks?.[0]?.expand?.watchHistory}
                 />
               </div>
             ))}

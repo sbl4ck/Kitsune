@@ -15,19 +15,24 @@ type Props = {
 
 const LatestEpisodesAnime = ({ loading: initialLoading }: Props) => {
   const [page, setPage] = useState(1);
-  const { data, isLoading, isFetching } = useGetRecentAnime(page, 14);
+  const { data, isLoading, isFetching, isPlaceholderData } = useGetRecentAnime(page, 14);
 
   const episodesList = data?.results || [];
   const hasNextPage = data?.hasNextPage ?? false;
 
-  if (isLoading || isFetching || initialLoading || !episodesList.length) {
+  if ((isLoading || initialLoading) && !episodesList.length) {
+    return <LoadingSkeleton />;
+  }
+  if (!episodesList.length) {
     return <LoadingSkeleton />;
   }
 
   return (
     <Container className="flex flex-col gap-5 py-10 items-center lg:items-start lg:mt-[-10.125rem] z-20">
       <h5 className="text-2xl font-bold text-white">Recent Releases</h5>
-      <div className="grid lg:grid-cols-5 grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 2xl:grid-cols-7 w-full gap-5 content-center">
+      <div
+        className={`grid lg:grid-cols-5 grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 2xl:grid-cols-7 w-full gap-5 content-center transition-opacity duration-200 ${isFetching && isPlaceholderData ? "opacity-60" : ""}`}
+      >
         {episodesList.map((anime, idx) => {
           const title =
             anime.title?.english || anime.title?.romaji || anime.title?.native || "Untitled";

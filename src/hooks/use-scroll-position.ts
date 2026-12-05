@@ -1,32 +1,32 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from "react";
 
-type ScrollPosition = {
-    x: number;
-    y: number;
+/**
+ * Returns true once the page is scrolled past `threshold` pixels.
+ * Only re-renders when that boolean flips (the old hook stored x/y and
+ * re-rendered its consumer on every scroll event).
+ */
+export const useIsScrolled = (threshold = 0): boolean => {
+  const [scrolled, setScrolled] = useState(false);
+
+  useEffect(() => {
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const next = window.scrollY > threshold;
+      setScrolled((prev) => (prev === next ? prev : next));
+    };
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [threshold]);
+
+  return scrolled;
 };
 
-const useScrollPosition = (): ScrollPosition => {
-    const [scrollPosition, setScrollPosition] = useState<ScrollPosition>({
-        x: 0,
-        y: 0,
-    });
-
-    useEffect(() => {
-        const handleScroll = () => {
-            setScrollPosition({
-                x: window?.scrollX,
-                y: window?.scrollY,
-            });
-        };
-
-        window.addEventListener('scroll', handleScroll);
-
-        return () => {
-            window.removeEventListener('scroll', handleScroll);
-        };
-    }, []);
-
-    return scrollPosition;
-};
-
-export default useScrollPosition;
+export default useIsScrolled;

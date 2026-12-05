@@ -1,6 +1,6 @@
 import { api } from "@/lib/api";
 import { MediaList, PaginatedResponse } from "@/types/miruro-api";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
 export const GET_RECENT_ANIME = "GET_RECENT_ANIME";
 
@@ -22,6 +22,7 @@ export const useGetRecentAnime = (page = 1, perPage = 20) => {
   return useQuery({
     queryFn: () => getRecentAnime(page, perPage),
     queryKey: [GET_RECENT_ANIME, page, perPage],
+    placeholderData: keepPreviousData,
     staleTime: 1000 * 60 * 5,
     refetchOnWindowFocus: false,
   });

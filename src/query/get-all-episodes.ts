@@ -99,10 +99,8 @@ const fetchAniListEpisodesFallback = async (
 
 const getAllEpisodes = async (animeId: string): Promise<IEpisodesData> => {
   try {
-    const endpointUrl = await resolveApiEndpoint(`/episodes/${animeId}`);
-    const res = endpointUrl.startsWith("http")
-      ? await fetch(endpointUrl).then(async (r) => ({ data: await r.json() }))
-      : await api.get<EpisodeResponse>(`/episodes/${animeId}`);
+    void resolveApiEndpoint(`/episodes/${animeId}`);
+    const res = await api.get<EpisodeResponse>(`/episodes/${animeId}`);
     const data: any = res.data;
 
     const providersMap: Record<string, any> = { ...(data.providers || {}) };
@@ -122,50 +120,44 @@ const getAllEpisodes = async (animeId: string): Promise<IEpisodesData> => {
       return (idxA === -1 ? 99 : idxA) - (idxB === -1 ? 99 : idxB);
     });
 
+    // Single linear pass over every provider list. For each episode number keep
+    // the first sub entry by provider priority, else the first dub entry.
+    // (Long series have 1000+ episodes across a dozen providers, so the old
+    // per-episode .find() scan was O(episodes^2 * providers).)
     const subEpNumbers = new Set<number>();
     const dubEpNumbers = new Set<number>();
+    const firstSub = new Map<number, any>();
+    const firstDub = new Map<number, any>();
 
     for (const pName of providerNames) {
       const pData = providersMap[pName]?.episodes;
-      if (pData?.sub) {
-        pData.sub.forEach((ep: any) => subEpNumbers.add(Number(ep.number)));
+      if (Array.isArray(pData?.sub)) {
+        for (const ep of pData.sub) {
+          const n = Number(ep?.number);
+          subEpNumbers.add(n);
+          if (!firstSub.has(n)) firstSub.set(n, ep);
+        }
       }
-      if (pData?.dub) {
-        pData.dub.forEach((ep: any) => dubEpNumbers.add(Number(ep.number)));
+      if (Array.isArray(pData?.dub)) {
+        for (const ep of pData.dub) {
+          const n = Number(ep?.number);
+          dubEpNumbers.add(n);
+          if (!firstDub.has(n)) firstDub.set(n, ep);
+        }
       }
     }
 
-    const allEpNumbersSet = new Set<number>([
-      ...Array.from(subEpNumbers),
-      ...Array.from(dubEpNumbers),
-    ]);
-    const allEpisodeNumbers = Array.from(allEpNumbersSet)
+    const allEpisodeNumbers = Array.from(
+      new Set<number>([...subEpNumbers, ...dubEpNumbers]),
+    )
       .filter((n) => Number.isFinite(n) && n > 0)
       .sort((a, b) => a - b);
 
     const episodeList: Episode[] = allEpisodeNumbers.map((epNum) => {
-      let epDetail: any = null;
-      let fallbackId = "";
-
-      for (const pName of providerNames) {
-        const pData = providersMap[pName]?.episodes;
-        const subMatch = pData?.sub?.find((e: any) => Number(e.number) === epNum);
-        const dubMatch = pData?.dub?.find((e: any) => Number(e.number) === epNum);
-
-        if (subMatch) {
-          epDetail = subMatch;
-          fallbackId = subMatch.id;
-          break;
-        }
-        if (dubMatch && !epDetail) {
-          epDetail = dubMatch;
-          fallbackId = dubMatch.id;
-        }
-      }
-
+      const epDetail = firstSub.get(epNum) ?? firstDub.get(epNum) ?? null;
       return {
         title: epDetail?.title || `Episode ${epNum}`,
-        episodeId: fallbackId || `${epNum}`,
+        episodeId: epDetail?.id || `${epNum}`,
         number: epNum,
         isFiller: !!epDetail?.filler,
         hasSub: subEpNumbers.has(epNum),
@@ -199,10 +191,15 @@ const getAllEpisodes = async (animeId: string): Promise<IEpisodesData> => {
   }
 };
 
+export const allEpisodesQueryOptions = (animeId: string) => ({
+  queryFn: () => getAllEpisodes(animeId),
+  queryKey: [GET_ALL_EPISODES, animeId],
+  staleTime: 1000 * 60 * 2,
+});
+
 export const useGetAllEpisodes = (animeId: string) => {
   return useQuery({
-    queryFn: () => getAllEpisodes(animeId),
-    queryKey: [GET_ALL_EPISODES, animeId],
+    ...allEpisodesQueryOptions(animeId),
     enabled: !!animeId,
   });
 };

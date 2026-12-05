@@ -13,7 +13,7 @@ import React, { ReactNode, useEffect, useState } from "react";
 
 import SearchBar from "./search-bar";
 import { MenuIcon, X } from "lucide-react";
-import useScrollPosition from "@/hooks/use-scroll-position";
+import { useIsScrolled } from "@/hooks/use-scroll-position";
 import { Sheet, SheetClose, SheetContent, SheetTrigger } from "./ui/sheet";
 import LoginPopoverButton from "./login-popover-button";
 import { useAuthStore } from "@/store/auth-store";
@@ -39,8 +39,7 @@ const menuItems: Array<{ title: string; href?: string }> = [
 
 const NavBar = () => {
   const auth = useAuthStore();
-  const { y } = useScrollPosition();
-  const isHeaderSticky = y > 0;
+  const isHeaderSticky = useIsScrolled(0);
 
   useEffect(() => {
     const refreshAuth = async () => {
@@ -78,7 +77,7 @@ const NavBar = () => {
   return (
     <div
       className={cn([
-        "fixed top-0 left-0 right-0 h-fit w-full z-[100] transition-all duration-300",
+        "fixed top-0 left-0 right-0 h-fit w-full z-[100] transition-[background-color,border-color,box-shadow] duration-300",
         "backdrop-blur-xl backdrop-saturate-150 border-b",
         isHeaderSticky
           ? "bg-slate-950/65 border-white/10 shadow-[0_8px_32px_0_rgba(0,0,0,0.37)]"

@@ -4,10 +4,7 @@ import { IAnimeDetails } from "@/types/anime-details";
 import { MediaFull } from "@/types/miruro-api";
 import { useQuery } from "@tanstack/react-query";
 
-const getAnimeDetails = async (animeId: string): Promise<IAnimeDetails> => {
-  const res = await api.get<MediaFull>(`/info/${animeId}`);
-  const media = res.data;
-
+export const transformAnimeDetails = (media: MediaFull): IAnimeDetails => {
   const title = media.title?.english || media.title?.romaji || media.title?.native || "Untitled";
   const poster = media.coverImage?.extraLarge || media.coverImage?.large || "";
 
@@ -131,10 +128,17 @@ const getAnimeDetails = async (animeId: string): Promise<IAnimeDetails> => {
   };
 };
 
+const getAnimeDetails = async (animeId: string): Promise<IAnimeDetails> => {
+  const res = await api.get<MediaFull>(`/info/${animeId}`);
+  return transformAnimeDetails(res.data);
+};
+
+export const animeDetailsQueryKey = (animeId: string) => [GET_ANIME_DETAILS, animeId];
+
 export const useGetAnimeDetails = (animeId: string) => {
   return useQuery({
     queryFn: () => getAnimeDetails(animeId),
-    queryKey: [GET_ANIME_DETAILS, animeId],
+    queryKey: animeDetailsQueryKey(animeId),
     enabled: !!animeId,
   });
 };

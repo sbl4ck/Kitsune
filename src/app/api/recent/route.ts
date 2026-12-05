@@ -1,4 +1,4 @@
-import { CACHE_HEADERS, fetchMediaPage } from "@/lib/anilist";
+import { CACHE_HEADERS, fetchRecent } from "@/lib/anilist";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function GET(req: NextRequest) {
@@ -7,12 +7,7 @@ export async function GET(req: NextRequest) {
     const page = Number(searchParams.get("page")) || 1;
     const perPage = Number(searchParams.get("per_page") || searchParams.get("perPage")) || 20;
 
-    const data = await fetchMediaPage({
-      page,
-      perPage,
-      status: "RELEASING",
-      sort: ["UPDATED_AT_DESC", "POPULARITY_DESC"],
-    });
+    const data = await fetchRecent(page, perPage);
     return NextResponse.json(data, { headers: CACHE_HEADERS });
   } catch (error: any) {
     return NextResponse.json(

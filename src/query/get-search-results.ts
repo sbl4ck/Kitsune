@@ -2,7 +2,7 @@ import { SEARCH_ANIME } from "@/constants/query-keys";
 import { api } from "@/lib/api";
 import { IAnimeSearch, SearchAnimeParams } from "@/types/anime";
 import { MediaList, PaginatedResponse } from "@/types/miruro-api";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
 const searchAnime = async (params: SearchAnimeParams): Promise<IAnimeSearch> => {
   const cleanQuery = params.q ? params.q.replace(/^"+|"+$/g, "").trim() : "";
@@ -50,6 +50,7 @@ export const useGetSearchAnimeResults = (params: SearchAnimeParams) => {
   return useQuery({
     queryFn: () => searchAnime(params),
     queryKey: [SEARCH_ANIME, { ...params }],
+    placeholderData: keepPreviousData,
   });
 };
 

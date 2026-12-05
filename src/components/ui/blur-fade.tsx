@@ -1,67 +1,35 @@
-"use client";
-
-import { useRef } from "react";
-import {
-  AnimatePresence,
-  motion,
-  useInView,
-  UseInViewOptions,
-  Variants,
-} from "framer-motion";
-
-type MarginType = UseInViewOptions["margin"];
+import type { CSSProperties, ReactNode } from "react";
+import { cn } from "@/lib/utils";
 
 interface BlurFadeProps {
-  children: React.ReactNode;
+  children: ReactNode;
   className?: string;
-  variant?: {
-    hidden: { y: number };
-    visible: { y: number };
-  };
-  duration?: number;
+  /** Seconds before the fade starts. Capped so long grids never feel sluggish. */
   delay?: number;
-  yOffset?: number;
+  duration?: number;
+  /** Kept for API compatibility; the fade always runs on mount. */
   inView?: boolean;
-  inViewMargin?: MarginType;
-  blur?: string;
 }
 
+/**
+ * Lightweight entrance fade. A pure CSS animation of opacity/transform runs on
+ * the compositor; the previous framer-motion version animated `filter: blur()`
+ * and attached an IntersectionObserver to every card, which caused jank while
+ * scrolling long grids on low-end devices.
+ */
 export default function BlurFade({
   children,
   className,
-  variant,
-  duration = 0.4,
   delay = 0,
-  yOffset = 6,
-  inView = false,
-  inViewMargin = "-50px",
-  blur = "6px",
+  duration = 0.35,
 }: BlurFadeProps) {
-  const ref = useRef(null);
-  const inViewResult = useInView(ref, { once: true, margin: inViewMargin });
-  const isInView = !inView || inViewResult;
-  const defaultVariants: Variants = {
-    hidden: { y: yOffset, opacity: 0, filter: `blur(${blur})` },
-    visible: { y: -yOffset, opacity: 1, filter: `blur(0px)` },
-  };
-  const combinedVariants = variant || defaultVariants;
+  const style = {
+    animationDelay: `${Math.min(delay, 0.35)}s`,
+    animationDuration: `${duration}s`,
+  } as CSSProperties;
   return (
-    <AnimatePresence>
-      <motion.div
-        ref={ref}
-        initial="hidden"
-        animate={isInView ? "visible" : "hidden"}
-        exit="hidden"
-        variants={combinedVariants}
-        transition={{
-          delay: 0.04 + delay,
-          duration,
-          ease: "easeOut",
-        }}
-        className={className}
-      >
-        {children}
-      </motion.div>
-    </AnimatePresence>
+    <div className={cn("kitsune-fade-up", className)} style={style}>
+      {children}
+    </div>
   );
 }

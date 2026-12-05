@@ -17,6 +17,7 @@ import { ROUTES } from "@/constants/routes";
 import { ButtonLink } from "./common/button-link";
 import { MediaList } from "@/types/miruro-api";
 import { Badge } from "./ui/badge";
+import Image from "next/image";
 
 type IHeroSectionProps = {
   spotlightAnime: MediaList[];
@@ -35,7 +36,7 @@ const HeroSection = (props: IHeroSectionProps) => {
         <CarouselContent>
           {props.spotlightAnime.map((anime, index) => (
             <CarouselItem key={anime.id || index}>
-              <HeroCarouselItem anime={anime} />
+              <HeroCarouselItem anime={anime} isFirst={index === 0} />
             </CarouselItem>
           ))}
         </CarouselContent>
@@ -60,7 +61,13 @@ const HeroSection = (props: IHeroSectionProps) => {
   );
 };
 
-const HeroCarouselItem = ({ anime }: { anime: MediaList }) => {
+const HeroCarouselItem = ({
+  anime,
+  isFirst,
+}: {
+  anime: MediaList;
+  isFirst: boolean;
+}) => {
   const bgImage =
     anime.bannerImage ||
     anime.coverImage?.extraLarge ||
@@ -70,10 +77,20 @@ const HeroCarouselItem = ({ anime }: { anime: MediaList }) => {
     anime.title?.english || anime.title?.romaji || anime.title?.native || "Untitled";
 
   return (
-    <div
-      className="w-full bg-cover bg-no-repeat bg-center h-[80vh] relative"
-      style={{ backgroundImage: `url(${bgImage})` }}
-    >
+    <div className="w-full h-[80vh] relative overflow-hidden">
+      {/* Only the first slide loads eagerly; the rest load as they come near the viewport. */}
+      {bgImage && (
+        <Image
+          src={bgImage}
+          alt=""
+          fill
+          sizes="100vw"
+          unoptimized
+          priority={isFirst}
+          loading={isFirst ? "eager" : "lazy"}
+          className="object-cover object-center"
+        />
+      )}
       {/* Gradient Overlay */}
       <div className="absolute h-full w-full inset-0 m-auto bg-gradient-to-r from-slate-900 via-slate-900/80 to-transparent z-10"></div>
       <div className="absolute h-full w-full inset-0 m-auto bg-gradient-to-t from-slate-900 via-slate-900/40 to-transparent z-10"></div>

@@ -60,7 +60,10 @@ async function redisDeleteKey(key) {
   await redisDel(`${REDIS_PREFIX}${key}`);
 }
 
-const MAX_MEM = 150;
+// In-process L1 cache in front of Redis. Each anime uses roughly a dozen keys
+// (one per provider plus the merged list), so this keeps the most recently used
+// few dozen shows hot without a network round trip.
+const MAX_MEM = Number(readEnv("PROVIDER_MEM_CACHE_ENTRIES")) || 800;
 const mem     = new Map();
 
 function evict() {
@@ -73,6 +76,11 @@ function evict() {
   }
 }
 
+function touch(key, entry) {
+  mem.delete(key);
+  mem.set(key, entry);
+}
+
 export function get(key) {
   if (!_CACHE_ENABLED) return null;
   return mem.get(key) ?? null;
@@ -80,6 +88,13 @@ export function get(key) {
 
 export async function getAsync(key) {
   if (!_CACHE_ENABLED) return null;
+
+  const localHit = mem.get(key);
+  if (localHit && isFresh(localHit)) {
+    touch(key, localHit);
+    return localHit;
+  }
+  if (localHit) mem.delete(key);
 
   const raw = await redisReadRaw(key);
   if (raw) {
@@ -89,17 +104,12 @@ export async function getAsync(key) {
         await delAsync(key);
         return null;
       }
-      mem.set(key, e);
+      touch(key, e);
       evict();
       return e;
     } catch {
-      // Fall through to in-memory fallback
+      return null;
     }
-  }
-
-  const localHit = get(key);
-  if (localHit && isFresh(localHit)) {
-    return localHit;
   }
   return null;
 }

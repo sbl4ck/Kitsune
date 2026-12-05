@@ -17,7 +17,7 @@ import { resolveProviders, hasTimedOutProviders } from "./core/episode-strategy.
 import { getAsync, setAsync, isFresh, mapTTL, WATCH_TTL, _CACHE_ENABLED } from "./core/smartcache.js";
 
 function json(data, status = 200, cacheControl = "public, max-age=300") {
-  return new Response(JSON.stringify(data, null, 2), {
+  return new Response(JSON.stringify(data), {
     status,
     headers: {
       "Content-Type": "application/json",
@@ -51,6 +51,7 @@ async function fetchAniSkipIntervals(anilistId, epNum) {
     if (!malId || !epNum) return { intro, outro };
     const res = await fetch(
       `https://api.aniskip.com/v2/skip-times/${malId}/${epNum}?types[]=op&types[]=ed&episodeLength=0`,
+      { signal: AbortSignal.timeout(4000) },
     ).catch(() => null);
     if (!res?.ok) return { intro, outro };
     const skipJson = await res.json().catch(() => null);
@@ -174,14 +175,25 @@ async function cachedWatch(cacheKey, handlerFn, ttl = WATCH_TTL) {
   }
 
   const promise = (async () => {
+    // Skip times only depend on the cache key, so look them up while the
+    // provider resolves the stream instead of afterwards.
+    const parts = String(cacheKey).split(":");
+    const keyAnilistId = Number(parts[2]) || 0;
+    const keyEpNum = Number(parts[4]) || 0;
+    const skipPromise = keyAnilistId && keyEpNum
+      ? fetchAniSkipIntervals(keyAnilistId, keyEpNum)
+      : null;
+    skipPromise?.catch(() => {});
+
     const response = await handlerFn();
     if (response.status === 200) {
       try {
         const rawData = await response.clone().json();
-        const parts = String(cacheKey).split(":");
-        const anilistId = Number(parts[2] || rawData?.anilistId) || 0;
-        const epNum = Number(parts[4] || rawData?.episode) || 1;
-        const skipTimes = await fetchAniSkipIntervals(anilistId, epNum);
+        const anilistId = keyAnilistId || Number(rawData?.anilistId) || 0;
+        const epNum = keyEpNum || Number(rawData?.episode) || 1;
+        const skipTimes = skipPromise
+          ? await skipPromise
+          : await fetchAniSkipIntervals(anilistId, epNum);
         const enriched = normalizeWatchPayload(rawData, skipTimes);
         await setAsync(cacheKey, enriched, ttl);
         return json(enriched, 200);

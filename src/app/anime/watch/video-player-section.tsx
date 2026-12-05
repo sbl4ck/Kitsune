@@ -31,6 +31,30 @@ import {
   detectLocalProxy,
 } from "@/lib/local-proxy";
 
+type EpisodeIndex = Record<
+  string,
+  { sub: Map<number, any>; dub: Map<number, any> }
+>;
+
+// provider -> category -> episode number -> episode, built once per episode list
+// so lookups during render are O(1) instead of scanning long lists.
+function buildEpisodeIndex(providers: Record<string, any>): EpisodeIndex {
+  const index: EpisodeIndex = {};
+  for (const [name, pData] of Object.entries(providers)) {
+    const entry = { sub: new Map<number, any>(), dub: new Map<number, any>() };
+    for (const cat of ["sub", "dub"] as const) {
+      const list = pData?.episodes?.[cat];
+      if (!Array.isArray(list)) continue;
+      for (const ep of list) {
+        const n = Number(ep?.number);
+        if (!entry[cat].has(n)) entry[cat].set(n, ep);
+      }
+    }
+    index[name] = entry;
+  }
+  return index;
+}
+
 const VideoPlayerSection = () => {
   const searchParams = useSearchParams();
   const animeIdParam = searchParams.get("anime") || "";
@@ -48,11 +72,29 @@ const VideoPlayerSection = () => {
     detectLocalProxy().then(setLocalProxyActive);
   }, []);
 
+  // Extract dynamic providers from EpisodeResponse
+  const rawProviders = React.useMemo(
+    () => allEpisodesData?.rawResponse?.providers || {},
+    [allEpisodesData?.rawResponse?.providers],
+  );
+  const providerNames = React.useMemo(
+    () => Object.keys(rawProviders),
+    [rawProviders],
+  );
+  const episodeIndex = React.useMemo(
+    () => buildEpisodeIndex(rawProviders),
+    [rawProviders],
+  );
+  const episodeByNumber = React.useMemo(() => {
+    const map = new Map<number, NonNullable<typeof allEpisodesData>["episodes"][number]>();
+    for (const e of allEpisodesData?.episodes || []) map.set(e.number, e);
+    return map;
+  }, [allEpisodesData?.episodes]);
+
   // Match episode number from ?ep= parameter if present
-  const targetEpByNumber =
-    epParam && allEpisodesData?.episodes
-      ? allEpisodesData.episodes.find((e) => e.number === Number(epParam))
-      : null;
+  const targetEpByNumber = epParam
+    ? episodeByNumber.get(Number(epParam)) || null
+    : null;
 
   // Resolve active episode ID prioritizing selectedEpisode or ?ep= parameter
   const activeEpisodeId =
@@ -68,13 +110,10 @@ const VideoPlayerSection = () => {
     const parts = (selectedEpisode || "").replace(/^\//, "").split("/");
     const selEpNum = parts[4] ? Number(parts[4].split("-").pop()) : Number(selectedEpisode);
     if (!selectedEpisode || selEpNum !== targetEpByNumber.number) {
-      const providers = allEpisodesData?.rawResponse?.providers || {};
       const curProv = parts[1];
       const curCat = (parts[3] === "dub" ? "dub" : "sub") as "sub" | "dub";
       const matchInCurProv = curProv
-        ? providers[curProv]?.episodes?.[curCat]?.find(
-            (e: any) => Number(e.number) === targetEpByNumber.number,
-          )
+        ? episodeIndex[curProv]?.[curCat]?.get(targetEpByNumber.number)
         : null;
       setSelectedEpisode(matchInCurProv?.id || targetEpByNumber.episodeId);
       setUseFallback(false);
@@ -83,7 +122,7 @@ const VideoPlayerSection = () => {
     targetEpByNumber?.episodeId,
     targetEpByNumber?.number,
     selectedEpisode,
-    allEpisodesData?.rawResponse?.providers,
+    episodeIndex,
     setSelectedEpisode,
   ]);
 
@@ -122,16 +161,6 @@ const VideoPlayerSection = () => {
     localStorage.setItem("autoSkip", JSON.stringify(value));
   }
 
-  // Extract dynamic providers from EpisodeResponse
-  const rawProviders = React.useMemo(
-    () => allEpisodesData?.rawResponse?.providers || {},
-    [allEpisodesData?.rawResponse?.providers],
-  );
-  const providerNames = React.useMemo(
-    () => Object.keys(rawProviders),
-    [rawProviders],
-  );
-
   // Cleanly extract active provider, category, and episode number
   const cleanParts = activeEpisodeId.replace(/^\//, "").split("/");
   const currentProviderName = cleanParts[1] || providerNames[0] || "";
@@ -141,9 +170,12 @@ const VideoPlayerSection = () => {
   const parsedEpFromSlug = cleanParts[4]
     ? Number(cleanParts[4].split("-").pop())
     : NaN;
+  const activeEpisodeFromList = React.useMemo(
+    () => allEpisodesData?.episodes?.find((e) => e.episodeId === activeEpisodeId),
+    [allEpisodesData?.episodes, activeEpisodeId],
+  );
   const currentEpNumber =
-    allEpisodesData?.episodes?.find((e) => e.episodeId === activeEpisodeId)
-      ?.number ||
+    activeEpisodeFromList?.number ||
     (Number.isFinite(parsedEpFromSlug) && parsedEpFromSlug > 0
       ? parsedEpFromSlug
       : Number(epParam) || 1);
@@ -160,10 +192,7 @@ const VideoPlayerSection = () => {
     const slugCategory = cleanParts[3] === "dub" ? "dub" : "sub";
     if (slugCategory !== preferredCategory) {
       for (const pName of providerNames) {
-        const pData = rawProviders[pName]?.episodes?.[preferredCategory] || [];
-        const targetEp = pData.find(
-          (ep: any) => Number(ep.number) === currentEpNumber,
-        );
+        const targetEp = episodeIndex[pName]?.[preferredCategory]?.get(currentEpNumber);
         if (targetEp?.id) {
           setSelectedEpisode(targetEp.id);
           break;
@@ -174,7 +203,7 @@ const VideoPlayerSection = () => {
     currentEpNumber,
     preferredCategory,
     providerNames,
-    rawProviders,
+    episodeIndex,
     activeEpisodeId,
     cleanParts,
     setSelectedEpisode,
@@ -187,10 +216,7 @@ const VideoPlayerSection = () => {
     setFailedEpisodeIds(nextFailed);
 
     for (const pName of providerNames) {
-      const pData = rawProviders[pName]?.episodes?.[activeCategory] || [];
-      const candidate = pData.find(
-        (ep: any) => Number(ep.number) === currentEpNumber,
-      );
+      const candidate = episodeIndex[pName]?.[activeCategory]?.get(currentEpNumber);
       if (candidate?.id && !nextFailed.has(candidate.id)) {
         setSelectedEpisode(candidate.id);
         return;
@@ -201,7 +227,7 @@ const VideoPlayerSection = () => {
     failedEpisodeIds,
     activeEpisodeId,
     providerNames,
-    rawProviders,
+    episodeIndex,
     activeCategory,
     currentEpNumber,
     setSelectedEpisode,
@@ -328,9 +354,9 @@ const VideoPlayerSection = () => {
     localStorage.setItem("preferredCategory", category);
     setUseFallback(false);
 
-    const pData = rawProviders[pName]?.episodes?.[category] || [];
     const targetEp =
-      pData.find((ep: any) => Number(ep.number) === currentEpNumber) || pData[0];
+      episodeIndex[pName]?.[category]?.get(currentEpNumber) ||
+      rawProviders[pName]?.episodes?.[category]?.[0];
     if (targetEp?.id) {
       setFailedEpisodeIds((prev) => {
         const next = new Set(prev);
@@ -348,14 +374,10 @@ const VideoPlayerSection = () => {
   }
 
   const subProvidersForEp = providerNames.filter((pName) =>
-    (rawProviders[pName]?.episodes?.sub || []).some(
-      (ep: any) => Number(ep.number) === currentEpNumber,
-    ),
+    episodeIndex[pName]?.sub.has(currentEpNumber),
   );
   const dubProvidersForEp = providerNames.filter((pName) =>
-    (rawProviders[pName]?.episodes?.dub || []).some(
-      (ep: any) => Number(ep.number) === currentEpNumber,
-    ),
+    episodeIndex[pName]?.dub.has(currentEpNumber),
   );
 
   const nextAiring = allEpisodesData?.nextAiringEpisode;
