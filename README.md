@@ -131,6 +131,29 @@ docker compose up -d --build
 
 Access the app at `http://localhost:3000`.
 
+The compose file builds from the latest commit of a branch on GitHub
+(`git@github.com:sbl4ck/Kitsune.git`, branch from `KITSUNE_BRANCH`), not from
+your local checkout, and rebuilds on every `docker compose up`. BuildKit clones
+the repo over SSH using your SSH agent, so load your GitHub key first:
+
+```bash
+eval "$(ssh-agent -s)"
+ssh-add ~/.ssh/id_ed25519   # the key you use for GitHub
+ssh -T git@github.com       # should greet you by username
+
+docker compose up -d        # fetches the branch and rebuilds
+```
+
+Set these in a `.env` file next to `docker-compose.yml` (they are baked into
+the browser bundle at build time):
+
+```bash
+KITSUNE_BRANCH=claude/elegant-hypatia-oat4p5
+NEXT_PUBLIC_POCKETBASE_URL=https://your-pocketbase.example.com
+```
+
+To build your local checkout instead, change `build.context` to `.`.
+
 ### Option 2: Dockerfile Build
 
 1. **Build the container image**:
