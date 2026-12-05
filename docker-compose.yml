@@ -6,11 +6,13 @@ services:
       # To build your local checkout instead, set `context: .`
       context: git@github.com:sbl4ck/Kitsune.git#${KITSUNE_BRANCH:-claude/elegant-hypatia-oat4p5}
       dockerfile: Dockerfile
-      # Forward your SSH agent to BuildKit so it can clone the repo.
-      # Run `ssh-add` first (see README). To use a key file directly instead of
-      # the agent, replace with e.g. `default=/home/you/.ssh/id_ed25519`.
+      # How BuildKit authenticates to GitHub when cloning:
+      #   - unset: use your SSH agent (run `ssh-add` first; see README)
+      #   - KITSUNE_SSH=default=/path/to/key: use a key file (no passphrase).
+      #     Needed under Dockge, which runs compose inside its own container
+      #     with no SSH agent; the path is inside the Dockge container.
       ssh:
-        - default
+        - ${KITSUNE_SSH:-default}
       args:
         NEXT_PUBLIC_POCKETBASE_URL: ${NEXT_PUBLIC_POCKETBASE_URL:-http://localhost:8090}
         NEXT_PUBLIC_LOCAL_PROXY_URL: ${NEXT_PUBLIC_LOCAL_PROXY_URL:-}

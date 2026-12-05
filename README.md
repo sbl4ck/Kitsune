@@ -152,6 +152,15 @@ KITSUNE_BRANCH=claude/elegant-hypatia-oat4p5
 NEXT_PUBLIC_POCKETBASE_URL=https://your-pocketbase.example.com
 ```
 
+**Dockge / Portainer:** these run compose inside their own container, where
+there is no SSH agent. Mount a passphrase-less GitHub key into that container
+(for Dockge, add `- /home/you/.ssh/id_ed25519:/root/.ssh/kitsune_github:ro` to
+the Dockge service's `volumes`) and set in the stack's `.env`:
+
+```bash
+KITSUNE_SSH=default=/root/.ssh/kitsune_github
+```
+
 To build your local checkout instead, change `build.context` to `.`.
 
 ### Option 2: Dockerfile Build
