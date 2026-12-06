@@ -17,9 +17,15 @@ on:
 permissions:
   contents: write
 
+# A newer push to the same branch supersedes an in-progress build.
+concurrency:
+  group: android-tv-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: android
