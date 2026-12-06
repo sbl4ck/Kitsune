@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="kitsune_pink">#E9376B</color>
+    <color name="kitsune_bg">#121212</color>
+    <color name="kitsune_surface">#1E1E22</color>
+    <color name="overlay_scrim">#99000000</color>
+</resources>

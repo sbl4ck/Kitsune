@@ -122,50 +122,56 @@ const getAllEpisodes = async (animeId: string): Promise<IEpisodesData> => {
       return (idxA === -1 ? 99 : idxA) - (idxB === -1 ? 99 : idxB);
     });
 
+    // Index every provider's episodes by number once (O(total episodes)).
+    // The previous nested .find() scan was O(episodes x providers x episodes),
+    // which froze the UI for long-running series (1000+ episodes).
+    type RawEp = { id: string; number: number | string; title?: string; filler?: boolean };
     const subEpNumbers = new Set<number>();
     const dubEpNumbers = new Set<number>();
+    const subByProvider: Map<number, RawEp>[] = [];
+    const dubByProvider: Map<number, RawEp>[] = [];
 
     for (const pName of providerNames) {
       const pData = providersMap[pName]?.episodes;
-      if (pData?.sub) {
-        pData.sub.forEach((ep: any) => subEpNumbers.add(Number(ep.number)));
+      const subMap = new Map<number, RawEp>();
+      const dubMap = new Map<number, RawEp>();
+      for (const ep of (pData?.sub ?? []) as RawEp[]) {
+        const n = Number(ep.number);
+        subEpNumbers.add(n);
+        if (!subMap.has(n)) subMap.set(n, ep);
       }
-      if (pData?.dub) {
-        pData.dub.forEach((ep: any) => dubEpNumbers.add(Number(ep.number)));
+      for (const ep of (pData?.dub ?? []) as RawEp[]) {
+        const n = Number(ep.number);
+        dubEpNumbers.add(n);
+        if (!dubMap.has(n)) dubMap.set(n, ep);
       }
+      subByProvider.push(subMap);
+      dubByProvider.push(dubMap);
     }
 
-    const allEpNumbersSet = new Set<number>([
-      ...Array.from(subEpNumbers),
-      ...Array.from(dubEpNumbers),
-    ]);
-    const allEpisodeNumbers = Array.from(allEpNumbersSet)
+    const allEpisodeNumbers = Array.from(
+      new Set<number>([...subEpNumbers, ...dubEpNumbers]),
+    )
       .filter((n) => Number.isFinite(n) && n > 0)
       .sort((a, b) => a - b);
 
     const episodeList: Episode[] = allEpisodeNumbers.map((epNum) => {
-      let epDetail: any = null;
-      let fallbackId = "";
-
-      for (const pName of providerNames) {
-        const pData = providersMap[pName]?.episodes;
-        const subMatch = pData?.sub?.find((e: any) => Number(e.number) === epNum);
-        const dubMatch = pData?.dub?.find((e: any) => Number(e.number) === epNum);
-
+      // Same precedence as before: first provider with a sub wins; otherwise
+      // the first provider (in priority order) that has a dub.
+      let epDetail: RawEp | null = null;
+      for (let i = 0; i < providerNames.length; i++) {
+        const subMatch = subByProvider[i].get(epNum);
         if (subMatch) {
           epDetail = subMatch;
-          fallbackId = subMatch.id;
           break;
         }
-        if (dubMatch && !epDetail) {
-          epDetail = dubMatch;
-          fallbackId = dubMatch.id;
-        }
+        const dubMatch = dubByProvider[i].get(epNum);
+        if (dubMatch && !epDetail) epDetail = dubMatch;
       }
 
       return {
         title: epDetail?.title || `Episode ${epNum}`,
-        episodeId: fallbackId || `${epNum}`,
+        episodeId: epDetail?.id || `${epNum}`,
         number: epNum,
         isFiller: !!epDetail?.filler,
         hasSub: subEpNumbers.has(epNum),

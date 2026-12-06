@@ -117,3 +117,60 @@ body {
   stroke: #555;
   stroke-width: 1px;
 }
+
+/* ------------------------------------------------------------------------ */
+/* TV mode (Kitsune TV app / ?tv=1): D-pad focus + lighter rendering         */
+/* ------------------------------------------------------------------------ */
+
+.tv-mode {
+  /* No hover on a remote; pointer cursor hidden in the WebView anyway. */
+  scroll-behavior: smooth;
+}
+
+.tv-mode :focus {
+  outline: none;
+}
+
+.tv-mode :focus-visible,
+.tv-mode a:focus,
+.tv-mode button:focus,
+.tv-mode [role="button"]:focus,
+.tv-mode [data-tv-focusable]:focus,
+.tv-mode input:focus,
+.tv-mode iframe:focus {
+  outline: 3px solid #e9376b;
+  outline-offset: 3px;
+  border-radius: 0.75rem;
+  box-shadow: 0 0 0 6px rgba(233, 55, 107, 0.25);
+}
+
+/* Lift focused poster cards (AnimeCard root is the link's first child). */
+.tv-mode a:focus > div {
+  transform: scale(1.06);
+  transition: transform 120ms ease-out;
+}
+
+/* Expensive compositing effects stutter on TV GPUs: switch them off. */
+.tv-mode *,
+.tv-mode *::before,
+.tv-mode *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.tv-mode .art-video-player .art-layer-ambilight,
+.tv-mode [class*="ambilight"] {
+  display: none !important;
+}
+
+/* Respect reduced-motion everywhere. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

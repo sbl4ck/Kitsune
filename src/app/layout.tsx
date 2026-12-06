@@ -6,6 +6,7 @@ import NavBar from "@/components/navbar";
 import Footer from "@/components/footer";
 import Script from "next/script";
 import QueryProvider from "@/providers/query-provider";
+import TvMode from "@/components/tv/tv-mode";
 
 import { ThemeProvider } from "@/components/theme-provider";
 
@@ -84,6 +85,7 @@ export default function RootLayout({
           disableTransitionOnChange
         >
           <QueryProvider>
+            <TvMode />
             <NavBar />
             {children}
             <Footer />

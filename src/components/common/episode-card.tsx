@@ -7,10 +7,9 @@ import { cn } from "@/lib/utils";
 import { ROUTES } from "@/constants/routes";
 import { Episode } from "@/types/episodes";
 import { useAnimeStore } from "@/store/anime-store";
-import { useHasAnimeWatched } from "@/hooks/use-is-anime-watched";
-import { Captions, Mic } from "lucide-react";
+import { Captions, CheckCircle2, Mic } from "lucide-react";
 import Link from "next/link";
-import { WatchHistory } from "@/hooks/use-get-bookmark";
+import { EpisodeProgress, progressPercent } from "@/lib/watch-progress";
 
 import { useSearchParams } from "next/navigation";
 
@@ -21,8 +20,19 @@ type Props = {
   animeId: string;
   variant?: "card" | "list";
   subOrDub?: { sub: number; dub: number };
-  watchedEpisodes?: WatchHistory[] | null;
+  /** Saved progress for this episode, if any. */
+  progress?: EpisodeProgress | null;
 };
+
+const ProgressBar = ({ percent }: { percent: number }) =>
+  percent > 0 && percent < 100 ? (
+    <span className="absolute left-0 bottom-0 h-[3px] w-full bg-white/10">
+      <span
+        className="block h-full bg-[#e9376b]"
+        style={{ width: `${percent}%` }}
+      />
+    </span>
+  ) : null;
 
 const EpisodeCard = ({
   showCard = false,
@@ -34,12 +44,8 @@ const EpisodeCard = ({
   const activeEpNum = epParam ? Number(epParam) : null;
 
   const { selectedEpisode } = useAnimeStore();
-  const { hasWatchedEpisode } = useHasAnimeWatched(
-    props.animeId,
-    props.episode.episodeId,
-    props.watchedEpisodes!,
-    props.episode.number,
-  );
+  const hasWatchedEpisode = !!props.progress?.completed;
+  const percent = progressPercent(props.progress);
 
   const isSelected =
     activeEpNum !== null
@@ -69,12 +75,16 @@ const EpisodeCard = ({
       >
         <div
           className={cn([
-            "h-[5.25rem] rounded-lg cursor-pointer w-full flex items-center justify-center bg-secondary md:text-base text-xs font-semibold transition-all",
+            "relative overflow-hidden h-[5.25rem] rounded-lg cursor-pointer w-full flex items-center justify-center gap-1.5 bg-secondary md:text-base text-xs font-semibold transition-all",
             isSelected && "bg-[#e9376b] text-white shadow-md font-bold",
             !isSelected && hasWatchedEpisode && "bg-slate-900 text-gray-400",
           ])}
         >
+          {hasWatchedEpisode && !isSelected && (
+            <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" aria-label="Watched" />
+          )}
           {`Episode ${props.episode.number}`}
+          {!isSelected && <ProgressBar percent={percent} />}
         </div>
       </Link>
     );
@@ -85,7 +95,7 @@ const EpisodeCard = ({
       >
         <div
           className={cn([
-            "flex gap-3 items-center justify-between w-full h-fit rounded-lg p-2.5 transition-all cursor-pointer text-xs md:text-sm font-medium",
+            "relative overflow-hidden flex gap-3 items-center justify-between w-full h-fit rounded-lg p-2.5 transition-all cursor-pointer text-xs md:text-sm font-medium",
             isSelected
               ? "bg-[#e9376b] text-white font-bold shadow-md ring-1 ring-[#e9376b]/50"
               : hasWatchedEpisode
@@ -102,6 +112,9 @@ const EpisodeCard = ({
             )}
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            {hasWatchedEpisode && !isSelected && (
+              <CheckCircle2 className="h-4 w-4 text-emerald-500" aria-label="Watched" />
+            )}
             {(props.episode.hasSub ?? (props.subOrDub && props.episode.number <= props.subOrDub.sub)) && (
               <Captions className={`h-4 w-4 ${isSelected ? "text-white" : "text-gray-400"}`} />
             )}
@@ -109,6 +122,7 @@ const EpisodeCard = ({
               <Mic className={`h-4 w-4 ${isSelected ? "text-white" : "text-gray-400"}`} />
             )}
           </div>
+          {!isSelected && <ProgressBar percent={percent} />}
         </div>
       </Link>
     );

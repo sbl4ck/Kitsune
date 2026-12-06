@@ -6,28 +6,42 @@ import { ROUTES } from "@/constants/routes";
 
 import { usePathname } from "next/navigation";
 import { ButtonLink } from "./common/button-link";
-import { useHasAnimeWatched } from "@/hooks/use-is-anime-watched";
-
-import { useGetLastEpisodeWatched } from "@/hooks/use-get-last-episode-watched";
+import { useAnimeProgress } from "@/hooks/use-watch-progress";
+import { useGetAllEpisodes } from "@/query/get-all-episodes";
+import { pickResumeTarget } from "@/lib/watch-progress";
+import { formatSecondsToMMSS } from "@/lib/utils";
 
 const WatchButton = () => {
   const pathName = usePathname();
   const animeId = pathName.split("/")[2];
 
-  const { hasWatchedAnime } = useHasAnimeWatched(animeId);
-  const latestEpisodeWatched = useGetLastEpisodeWatched(animeId);
+  const { data: progressMap } = useAnimeProgress(animeId);
+  const { data: episodes } = useGetAllEpisodes(animeId);
+  const target = pickResumeTarget(
+    progressMap,
+    episodes?.episodes?.map((e) => e.number),
+  );
+
+  let label = "Start Watching";
+  if (target) {
+    label = target.resumeAt
+      ? `Continue Ep ${target.episodeNumber} · ${formatSecondsToMMSS(target.resumeAt)}`
+      : target.isNext
+        ? `Watch Ep ${target.episodeNumber}`
+        : `Continue Ep ${target.episodeNumber}`;
+  }
 
   return (
     <ButtonLink
       href={
-        !hasWatchedAnime
-          ? `${ROUTES.WATCH}?anime=${animeId}`
-          : `${ROUTES.WATCH}?anime=${animeId}&episode=${latestEpisodeWatched}`
+        target
+          ? `${ROUTES.WATCH}?anime=${animeId}&ep=${target.episodeNumber}`
+          : `${ROUTES.WATCH}?anime=${animeId}`
       }
       className="max-w-fit text-base"
       LeftIcon={CirclePlay}
     >
-      {hasWatchedAnime ? "Continue Watching" : "Start Watching"}
+      {label}
     </ButtonLink>
   );
 };

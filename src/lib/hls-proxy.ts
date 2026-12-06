@@ -17,7 +17,7 @@ interface CachedProxyPayload {
   bodyBase64: string;
 }
 
-const proxyInflight = new Map<string, Promise<{ status: number; headers: Record<string, string>; body: Uint8Array }>>();
+const proxyInflight = new Map<string, Promise<ProxyResult>>();
 
 const FLIX_IMAGE_SEGMENT_XOR_KEY = Uint8Array.from([
   157, 42, 241, 71, 179, 142, 92, 112,
@@ -91,9 +91,109 @@ export function unwrapFlixImageSegment(bodyBuffer: Buffer): {
   return { body: out, unwrapped: true };
 }
 
+/** Detects the Flix image wrapper from the first bytes of a segment. */
+function detectFlixWrapper(head: Uint8Array): { offset: number; xor: boolean } {
+  const isWebp =
+    head.length > 12 &&
+    head[0] === 0x52 && head[1] === 0x49 && head[2] === 0x46 && head[3] === 0x46 &&
+    head[8] === 0x57 && head[9] === 0x45 && head[10] === 0x42 && head[11] === 0x50;
+  const isPng =
+    head.length > 8 &&
+    head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47 &&
+    head[4] === 0x0d && head[5] === 0x0a && head[6] === 0x1a && head[7] === 0x0a;
+  const offset = isWebp ? 12 : isPng ? 8 : 0;
+  return { offset, xor: offset > 0 && head[offset] !== 0x47 };
+}
+
+/**
+ * Streams a segment through, unwrapping Flix image-wrapped segments on the
+ * fly. Only the first few bytes are buffered (to detect the wrapper), so the
+ * player gets the first bytes immediately instead of after the full download.
+ */
+async function streamSegment(
+  body: ReadableStream<Uint8Array>,
+): Promise<{ stream: ReadableStream<Uint8Array>; unwrapped: boolean }> {
+  const reader = body.getReader();
+  const HEAD_BYTES = 13;
+  const chunks: Uint8Array[] = [];
+  let headLen = 0;
+  let done = false;
+  while (headLen < HEAD_BYTES) {
+    const r = await reader.read();
+    if (r.done) {
+      done = true;
+      break;
+    }
+    chunks.push(r.value);
+    headLen += r.value.byteLength;
+  }
+  const head = new Uint8Array(headLen);
+  let o = 0;
+  for (const c of chunks) {
+    head.set(c, o);
+    o += c.byteLength;
+  }
+
+  const { offset, xor } = detectFlixWrapper(head);
+  const key = FLIX_IMAGE_SEGMENT_XOR_KEY;
+  let pos = 0; // position in the unwrapped output, for the XOR key index
+  const transform = (chunk: Uint8Array): Uint8Array => {
+    if (!xor) return chunk;
+    const out = new Uint8Array(chunk.byteLength);
+    for (let i = 0; i < chunk.byteLength; i++) {
+      out[i] = chunk[i] ^ key[(pos + i) % key.length];
+    }
+    pos += chunk.byteLength;
+    return out;
+  };
+
+  let first: Uint8Array | null = head.subarray(offset);
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (first) {
+        const c = first;
+        first = null;
+        if (c.byteLength) {
+          controller.enqueue(transform(c));
+          return;
+        }
+      }
+      if (done) {
+        controller.close();
+        return;
+      }
+      const r = await reader.read();
+      if (r.done) {
+        controller.close();
+        return;
+      }
+      controller.enqueue(transform(r.value));
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+  return { stream, unwrapped: offset > 0 };
+}
+
+/** Manifests, subtitles and keys are small and worth caching / de-duplicating. */
+const CACHEABLE_EXT = /\.(m3u8|vtt|srt|ass|key|txt)$/i;
+const SUBTITLE_EXT = /\.(vtt|srt|ass)$/i;
+const isLikelyCacheable = (urlWithoutQuery: string, playlistKey: string) => {
+  if (playlistKey || CACHEABLE_EXT.test(urlWithoutQuery)) return true;
+  const lastSegment = urlWithoutQuery.split("/").pop() || "";
+  return !lastSegment.includes("."); // extensionless URLs are often manifests
+};
+
+type ProxyResult =
+  | { kind: "buffered"; status: number; headers: Record<string, string>; body: Uint8Array }
+  | { kind: "stream"; status: number; headers: Record<string, string>; body: ReadableStream<Uint8Array> };
+
 export async function handleHlsProxyRequest(
   requestUrl: string,
   proxyPathPrefix: string = "/api/proxy",
+  requestHeaders?: Headers,
+  noShare: boolean = false,
 ): Promise<Response> {
   const parsedReqUrl = new URL(requestUrl, "http://localhost");
   const searchParams = parsedReqUrl.searchParams;
@@ -121,16 +221,22 @@ export async function handleHlsProxyRequest(
     });
   }
 
-  const cacheKey = `proxy:v1:${createHash("sha1")
-    .update(`${proxyPathPrefix}|${targetUrl}|${refererParam}|${headersParam}|${playlistKey}`)
-    .digest("hex")}`;
+  const rangeHeader = requestHeaders?.get("range") || "";
+  // Video segments are never cached: skip the hash + Redis round-trip for them.
+  const cacheable =
+    !rangeHeader && isLikelyCacheable(targetUrl.split("?")[0], playlistKey);
+  const cacheKey = cacheable
+    ? `proxy:v1:${createHash("sha1")
+        .update(`${proxyPathPrefix}|${targetUrl}|${refererParam}|${headersParam}|${playlistKey}`)
+        .digest("hex")}`
+    : "";
 
-  const cachedRaw = await redisGet(cacheKey);
+  const cachedRaw = cacheable ? await redisGet(cacheKey) : null;
   if (cachedRaw) {
     try {
       const parsed = JSON.parse(cachedRaw) as CachedProxyPayload;
       if (parsed?.bodyBase64 && parsed?.contentType) {
-        return new Response(new Uint8Array(Buffer.from(parsed.bodyBase64, "base64")), {
+        return new Response(Buffer.from(parsed.bodyBase64, "base64") as BodyInit, {
           status: 200,
           headers: {
             ...CORS_PNA_HEADERS,
@@ -144,23 +250,23 @@ export async function handleHlsProxyRequest(
     }
   }
 
-  if (proxyInflight.has(cacheKey)) {
+  if (cacheable && !noShare && proxyInflight.has(cacheKey)) {
     try {
       const shared = await proxyInflight.get(cacheKey)!;
-      return new Response(new Uint8Array(shared.body), {
-        status: shared.status,
-        headers: shared.headers,
-      });
+      if (shared.kind === "buffered") {
+        return new Response(shared.body as BodyInit, {
+          status: shared.status,
+          headers: shared.headers,
+        });
+      }
+      // A stream can only be consumed once: make our own request.
+      return handleHlsProxyRequest(requestUrl, proxyPathPrefix, requestHeaders, true);
     } catch {
       // Fall through if shared request failed
     }
   }
 
-  const workPromise = (async (): Promise<{
-    status: number;
-    headers: Record<string, string>;
-    body: Uint8Array;
-  }> => {
+  const workPromise = (async (): Promise<ProxyResult> => {
     const targetUri = new URL(targetUrl);
     const origin = targetUri.origin;
 
@@ -205,6 +311,9 @@ export async function handleHlsProxyRequest(
       ...customHeaders,
     };
 
+    // Forward byte ranges so MP4 sources can seek without a full download.
+    if (rangeHeader) baseHeaders.Range = rangeHeader;
+
     const fetchHeaders: Record<string, string> = {
       ...baseHeaders,
       Referer: referer,
@@ -224,7 +333,9 @@ export async function handleHlsProxyRequest(
     }
 
     if (!response.ok) {
+      void response.body?.cancel();
       return {
+        kind: "buffered",
         status: response.status,
         headers: CORS_PNA_HEADERS,
         body: new TextEncoder().encode(
@@ -235,7 +346,6 @@ export async function handleHlsProxyRequest(
 
     const contentType = (response.headers.get("content-type") || "").toLowerCase();
     const urlWithoutQuery = targetUrl.split("?")[0];
-    const rawBuffer = Buffer.from(await response.arrayBuffer());
 
     const isM3u8Candidate =
       Boolean(playlistKey) ||
@@ -243,6 +353,26 @@ export async function handleHlsProxyRequest(
       contentType.includes("mpegurl") ||
       contentType.includes("x-mpegurl") ||
       contentType.includes("vnd.apple.mpegurl");
+    const isSubtitle = SUBTITLE_EXT.test(urlWithoutQuery) || contentType.includes("vtt");
+
+    // Segments / media: stream straight through instead of buffering.
+    if (!isM3u8Candidate && !isSubtitle && response.body) {
+      const { stream, unwrapped } = await streamSegment(response.body);
+      const headers: Record<string, string> = {
+        ...CORS_PNA_HEADERS,
+        "Content-Type": unwrapped ? "video/mp2t" : contentType || "application/octet-stream",
+        "Cache-Control": "public, max-age=3600",
+      };
+      if (!unwrapped) {
+        for (const h of ["content-length", "content-range", "accept-ranges"]) {
+          const v = response.headers.get(h);
+          if (v) headers[h] = v;
+        }
+      }
+      return { kind: "stream", status: unwrapped ? 200 : response.status, headers, body: stream };
+    }
+
+    const rawBuffer = Buffer.from(await response.arrayBuffer());
 
     const buildProxyUrl = (absUrl: string, includePlaylistKey: boolean = false) => {
       const params = new URLSearchParams();
@@ -315,6 +445,7 @@ export async function handleHlsProxyRequest(
         }
 
         return {
+          kind: "buffered",
           status: 200,
           headers: {
             ...CORS_PNA_HEADERS,
@@ -340,7 +471,7 @@ export async function handleHlsProxyRequest(
     }
 
     // Cache subtitles & small assets (<= 256KB) in Redis; skip large video segments to avoid OOM
-    if (!unwrapped && finalBody.byteLength <= MAX_REDIS_CACHE_BYTES && !finalContentType.includes("video/")) {
+    if (cacheable && !unwrapped && finalBody.byteLength <= MAX_REDIS_CACHE_BYTES && !finalContentType.includes("video/")) {
       const payload: CachedProxyPayload = {
         contentType: finalContentType,
         cacheControl: "public, max-age=3600",
@@ -350,20 +481,21 @@ export async function handleHlsProxyRequest(
     }
 
     return {
+      kind: "buffered",
       status: 200,
       headers: {
         ...CORS_PNA_HEADERS,
         "Content-Type": finalContentType,
         "Cache-Control": "public, max-age=3600",
       },
-      body: new Uint8Array(finalBody),
+      body: finalBody,
     };
   })();
 
-  proxyInflight.set(cacheKey, workPromise);
+  if (cacheable) proxyInflight.set(cacheKey, workPromise);
   try {
     const result = await workPromise;
-    return new Response(new Uint8Array(result.body), {
+    return new Response(result.body as BodyInit, {
       status: result.status,
       headers: result.headers,
     });
@@ -376,6 +508,8 @@ export async function handleHlsProxyRequest(
       },
     );
   } finally {
-    proxyInflight.delete(cacheKey);
+    if (cacheable && proxyInflight.get(cacheKey) === workPromise) {
+      proxyInflight.delete(cacheKey);
+    }
   }
 }

@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "test:providers": "node --test tests/providers.test.mjs"
+    "test:providers": "node --test tests/providers.test.mjs",
+    "test:unit": "node --no-warnings --test tests/watch-progress.test.mjs tests/hls-proxy.test.mjs"
   },
   "dependencies": {
     "@radix-ui/react-avatar": "^1.3.1",

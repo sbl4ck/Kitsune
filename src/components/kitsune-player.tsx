@@ -16,15 +16,33 @@ import { IEpisodeServers, IEpisodeSource, IEpisodes } from "@/types/episodes"; /
 import loadingImage from "@/assets/genkai.gif"; // Adjust path as needed
 import artplayerPluginHlsControl from "artplayer-plugin-hls-control";
 import artplayerPluginAmbilight from "artplayer-plugin-ambilight";
-import { cn } from "@/lib/utils";
+import { cn, formatSecondsToMMSS } from "@/lib/utils";
 import { buildStreamProxyUrl } from "@/lib/local-proxy";
-import { useAuthStore } from "@/store/auth-store";
-import useBookMarks from "@/hooks/use-get-bookmark";
-import { pb } from "@/lib/pocketbase";
+import { useWatchProgressTracker } from "@/hooks/use-watch-progress";
+import { isTvMode } from "@/lib/tv";
 import Image from "next/image";
 
-const WATCH_PROGRESS_UPDATE_INTERVAL = 10000; // Update every 10 seconds
-const WATCH_PROGRESS_MIN_WATCH_TIME = 10; // Min seconds watched to create record
+/** Device can afford the ambilight canvas effect (it redraws ~10x/s). */
+const canAffordAmbilight = () =>
+  typeof navigator !== "undefined" &&
+  !isTvMode() &&
+  (navigator.hardwareConcurrency ?? 4) > 4 &&
+  !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+/** hls.js tuning: steady buffering without hoarding memory on TVs/phones. */
+const HLS_CONFIG: Partial<Hls["config"]> = {
+  enableWorker: true,
+  lowLatencyMode: false,
+  backBufferLength: 30,
+  maxBufferLength: 30,
+  maxMaxBufferLength: 60,
+  maxBufferSize: 60 * 1000 * 1000,
+  capLevelToPlayerSize: true,
+  startFragPrefetch: true,
+  fragLoadingMaxRetry: 4,
+  manifestLoadingMaxRetry: 3,
+  levelLoadingMaxRetry: 3,
+};
 
 // --- Define Props for the Combined Player ---
 interface ArtPlayerProps extends HTMLAttributes<HTMLDivElement> {
@@ -43,17 +61,18 @@ interface HighlightPoint {
   time: number;
   text: string;
 }
+// One marker at each edge of the range. (Previously one marker per second,
+// i.e. ~180 DOM nodes on the progress bar for a typical intro + outro.)
 const generateHighlights = (
   start: number | undefined | null,
   end: number | undefined | null,
   label: string,
 ): HighlightPoint[] => {
-  if (start == null || end == null || start >= end) return []; // Use >= to avoid single-second highlights
-  const highlights: HighlightPoint[] = [];
-  for (let time = Math.floor(start); time <= Math.floor(end); time++) {
-    highlights.push({ time, text: label });
-  }
-  return highlights;
+  if (start == null || end == null || start >= end) return [];
+  return [
+    { time: Math.floor(start), text: `${label} start` },
+    ...(end > 0 ? [{ time: Math.floor(end), text: `${label} end` }] : []),
+  ];
 };
 
 // --- The Combined ArtPlayer Component ---
@@ -77,74 +96,47 @@ function KitsunePlayer({
   animeInfoRef.current = animeInfo;
   serversDataRef.current = serversData;
 
-  const bookmarkIdRef = useRef<string | null>(null);
-  const inflightBookmarkRef = useRef<Promise<string | null> | null>(null);
-  const watchHistoryIdsRef = useRef<string[]>([]); // Store initial list
-  const watchedRecordIdRef = useRef<string | null>(null);
-  const updateTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const lastUpdateTimeRef = useRef<number>(0);
-  const hasMetMinWatchTimeRef = useRef<boolean>(false); // Track if min time met for this episode
-  const initialSeekTimeRef = useRef<number | null>(null);
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
 
-  const { auth } = useAuthStore();
-  const { createOrUpdateBookMark, syncWatchProgress } = useBookMarks({
-    populate: false,
-  });
+  // --- Watch progress (PocketBase + local mirror) ---
+  const episodeNumber = parseInt(serversData.episodeNo, 10) || 1;
+  const trackerMeta = useMemo(
+    () =>
+      animeInfo.id && animeInfo.id !== "0"
+        ? {
+            animeId: String(animeInfo.id),
+            animeTitle: animeInfo.title,
+            poster: animeInfo.image,
+            episodeNumber,
+            episodeId: serversData.episodeId,
+            category: subOrDub,
+          }
+        : null,
+    [animeInfo.id, animeInfo.title, animeInfo.image, episodeNumber, serversData.episodeId, subOrDub],
+  );
+  const tracker = useWatchProgressTracker(trackerMeta);
+  const trackerRef = useRef(tracker);
+  trackerRef.current = tracker;
+  const resumeAppliedRef = useRef(false);
+  const playerReadyRef = useRef(false);
+
+  /** Seek to the saved position exactly once, whenever both sides are ready. */
+  const applyResume = React.useCallback(() => {
+    const art = artInstanceRef.current;
+    const t = trackerRef.current;
+    if (resumeAppliedRef.current || !art || !playerReadyRef.current || !t.ready) return;
+    resumeAppliedRef.current = true;
+    const at = t.resumeAt;
+    if (at && (!art.duration || at < art.duration - 5) && art.currentTime < 5) {
+      art.seek = at;
+      art.notice.show = `Resumed from ${formatSecondsToMMSS(at)}`;
+    }
+  }, []);
 
   useEffect(() => {
-    isAutoSkipEnabledRef.current = autoSkip;
-  }, [autoSkip]);
-
-  const ensureBookmarkId = React.useCallback(async (): Promise<string | null> => {
-    if (bookmarkIdRef.current) return bookmarkIdRef.current;
-    if (inflightBookmarkRef.current) return inflightBookmarkRef.current;
-    const currentUserId = auth?.id || pb.authStore.record?.id;
-    const info = animeInfoRef.current;
-    if (!currentUserId || !info?.id || info.id === "0") return null;
-
-    inflightBookmarkRef.current = createOrUpdateBookMark(
-      String(info.id),
-      info.title || "Anime",
-      info.image || "",
-      "watching",
-      false,
-    )
-      .then((id) => {
-        if (id) bookmarkIdRef.current = id;
-        return id;
-      })
-      .finally(() => {
-        inflightBookmarkRef.current = null;
-      });
-
-    return inflightBookmarkRef.current;
-  }, [auth?.id, createOrUpdateBookMark]);
-
-  const ensureBookmarkAndSync = React.useCallback(
-    async (currentTime: number, duration: number) => {
-      const bId = await ensureBookmarkId();
-      if (!bId) return;
-      const srv = serversDataRef.current;
-      const epNum = parseInt(srv.episodeNo, 10) || 1;
-      const recordId = await syncWatchProgress(
-        bId,
-        watchedRecordIdRef.current,
-        {
-          episodeId: srv.episodeId,
-          episodeNumber: epNum,
-          current: currentTime,
-          duration: duration,
-        },
-      );
-      if (recordId) {
-        watchedRecordIdRef.current = recordId;
-        if (!watchHistoryIdsRef.current.includes(recordId)) {
-          watchHistoryIdsRef.current.push(recordId);
-        }
-      }
-    },
-    [ensureBookmarkId, syncWatchProgress],
-  );
+    applyResume();
+  }, [tracker.ready, tracker.resumeAt, applyResume]);
 
   // --- Construct Stream URI via active HLS proxy (/api/proxy or local companion) ---
   const firstSource = episodeInfo?.sources?.[0];
@@ -166,99 +158,6 @@ function KitsunePlayer({
     outroEnd?: number;
     validOutro: boolean;
   }>({ validIntro: false, validOutro: false });
-
-  useEffect(() => {
-    const currentUserId = auth?.id || pb.authStore.record?.id;
-    if (!currentUserId || !animeInfo.id || !serversData.episodeId) {
-      bookmarkIdRef.current = null;
-      watchedRecordIdRef.current = null;
-      watchHistoryIdsRef.current = [];
-      hasMetMinWatchTimeRef.current = false;
-      initialSeekTimeRef.current = null;
-      return;
-    }
-
-    let isMounted = true;
-
-    const fetchBookmarkAndWatchedId = async () => {
-      const id = await ensureBookmarkId();
-
-      if (!isMounted || !id) {
-        bookmarkIdRef.current = null;
-        watchedRecordIdRef.current = null;
-        watchHistoryIdsRef.current = [];
-        initialSeekTimeRef.current = null;
-        hasMetMinWatchTimeRef.current = false;
-        return;
-      }
-
-      bookmarkIdRef.current = id;
-      hasMetMinWatchTimeRef.current = false;
-
-      try {
-        const expandedBookmark = await pb.collection("bookmarks").getOne(id, {
-          expand: "watchHistory",
-          requestKey: null,
-        });
-
-        if (!isMounted) return;
-
-        const history = expandedBookmark.expand?.watchHistory as
-          | any[]
-          | undefined;
-        const currentEpNo = parseInt(serversData.episodeNo, 10);
-        const existingWatched = history?.find(
-          (watched: any) =>
-            (currentEpNo && Number(watched.episodeNumber) === currentEpNo) ||
-            (watched.episodeId && watched.episodeId === serversData.episodeId),
-        );
-
-        if (existingWatched) {
-          watchedRecordIdRef.current = existingWatched.id;
-          initialSeekTimeRef.current =
-            typeof existingWatched.current === "number"
-              ? existingWatched.current
-              : null;
-          hasMetMinWatchTimeRef.current =
-            initialSeekTimeRef.current !== null &&
-            initialSeekTimeRef.current >= WATCH_PROGRESS_MIN_WATCH_TIME;
-          if (
-            artInstanceRef.current &&
-            initialSeekTimeRef.current &&
-            initialSeekTimeRef.current > 0 &&
-            artInstanceRef.current.duration > 0 &&
-            initialSeekTimeRef.current < artInstanceRef.current.duration - 5 &&
-            artInstanceRef.current.currentTime < 5
-          ) {
-            artInstanceRef.current.seek = initialSeekTimeRef.current;
-            initialSeekTimeRef.current = null;
-          }
-        } else {
-          watchedRecordIdRef.current = null;
-          initialSeekTimeRef.current = null;
-          hasMetMinWatchTimeRef.current = false;
-        }
-      } catch (e) {
-        console.error("Error fetching bookmark watch history:", e);
-        if (!isMounted) return;
-        watchedRecordIdRef.current = null;
-        initialSeekTimeRef.current = null;
-        hasMetMinWatchTimeRef.current = false;
-      }
-    };
-
-    fetchBookmarkAndWatchedId();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [
-    auth?.id,
-    animeInfo.id,
-    serversData.episodeId,
-    serversData.episodeNo,
-    ensureBookmarkId,
-  ]);
 
   // --- Effect for Player Initialization and Cleanup ---
   useEffect(() => {
@@ -426,14 +325,27 @@ function KitsunePlayer({
             if (hlsInstanceRef.current) {
               hlsInstanceRef.current.destroy();
             }
-            const hls = new Hls();
+            const hls = new Hls(HLS_CONFIG);
             hls.loadSource(url);
             hls.attachMedia(videoElement);
+            // Try to recover once per error type before giving up on the
+            // provider; most fatal errors are transient network/decoder hiccups.
+            let recoveredNetwork = false;
+            let recoveredMedia = false;
             hls.on(Hls.Events.ERROR, (event, data) => {
-              if (data.fatal) {
-                console.error("Fatal HLS error encountered:", data);
-                if (onError) onError();
+              if (!data.fatal) return;
+              if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !recoveredNetwork) {
+                recoveredNetwork = true;
+                hls.startLoad();
+                return;
               }
+              if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredMedia) {
+                recoveredMedia = true;
+                hls.recoverMediaError();
+                return;
+              }
+              console.error("Fatal HLS error encountered:", data);
+              onErrorRef.current?.();
             });
             hlsInstanceRef.current = hls; // Store ref
             currentHlsInstanceForCleanup = hls; // Store for cleanup
@@ -474,14 +386,17 @@ function KitsunePlayer({
             auto: "Auto",
           },
         }),
-        artplayerPluginAmbilight({
-          // Configure Ambilight
-          blur: "30", // Use numbers
-          opacity: 0.8,
-          frequency: 10,
-          duration: 0.3,
-          zIndex: -1,
-        }),
+        ...(canAffordAmbilight()
+          ? [
+              artplayerPluginAmbilight({
+                blur: "30",
+                opacity: 0.8,
+                frequency: 10,
+                duration: 0.3,
+                zIndex: -1,
+              }),
+            ]
+          : []),
       ],
       settings: [
         // Configure settings panel items
@@ -651,29 +566,8 @@ function KitsunePlayer({
         }
       }
 
-      // --- Watch Progress Tracking ---
-      // 1. Check if minimum watch time is met to potentially create record
-      if (
-        !hasMetMinWatchTimeRef.current &&
-        currentTime >= WATCH_PROGRESS_MIN_WATCH_TIME &&
-        duration > 0
-      ) {
-        hasMetMinWatchTimeRef.current = true;
-        if (!watchedRecordIdRef.current) {
-          lastUpdateTimeRef.current = Date.now();
-          void ensureBookmarkAndSync(currentTime, duration);
-        }
-      }
-
-      // 2. Throttle updates every 10s if playing and min time met OR record already exists
-      if (
-        duration > 0 &&
-        (hasMetMinWatchTimeRef.current || watchedRecordIdRef.current) &&
-        Date.now() - lastUpdateTimeRef.current > WATCH_PROGRESS_UPDATE_INTERVAL
-      ) {
-        lastUpdateTimeRef.current = Date.now();
-        void ensureBookmarkAndSync(currentTime, duration);
-      }
+      // --- Watch Progress Tracking (self-throttled) ---
+      if (duration > 0) trackerRef.current.report(currentTime, duration);
     };
 
     // --- Event Listeners ---
@@ -696,23 +590,9 @@ function KitsunePlayer({
       art.subtitle.style({
         fontSize: Math.max(14, Math.min(32, art.height * 0.04)) + "px",
       });
-      // --- SEEK TO LAST POSITION ---
-      const seekTime = initialSeekTimeRef.current;
-      if (
-        seekTime !== null &&
-        seekTime > 0 &&
-        art.duration > 0 &&
-        seekTime < art.duration - 5
-      ) {
-        setTimeout(() => {
-          if (artInstanceRef.current) {
-            artInstanceRef.current.seek = seekTime;
-          }
-        }, 100);
-        initialSeekTimeRef.current = null;
-      } else {
-        initialSeekTimeRef.current = null;
-      }
+      // --- Resume from saved progress ---
+      playerReadyRef.current = true;
+      applyResume();
     });
 
     art.on("resize", () => {
@@ -731,28 +611,24 @@ function KitsunePlayer({
         "Reconnect attempt:",
         reconnectTime,
       );
-      if (onError) onError();
+      onErrorRef.current?.();
     });
 
     art.on("video:timeupdate", handleTimeUpdate);
 
-    const handleInteractionUpdate = () => {
+    const handlePauseOrEnd = () => {
       const art = artInstanceRef.current;
-      if (!art || !art.duration || art.duration <= 0) return;
-      if (
-        hasMetMinWatchTimeRef.current ||
-        watchedRecordIdRef.current ||
-        art.currentTime >= WATCH_PROGRESS_MIN_WATCH_TIME
-      ) {
-        hasMetMinWatchTimeRef.current = true;
-        if (updateTimerRef.current) clearTimeout(updateTimerRef.current);
-        lastUpdateTimeRef.current = Date.now();
-        void ensureBookmarkAndSync(art.currentTime, art.duration);
-      }
+      if (!art || !(art.duration > 0)) return;
+      trackerRef.current.flush(art.currentTime, art.duration);
     };
-    art.on("video:pause", handleInteractionUpdate);
-    art.on("video:seeked", handleInteractionUpdate);
-    art.on("video:ended", handleInteractionUpdate);
+    const handleSeeked = () => {
+      const art = artInstanceRef.current;
+      if (!art || !(art.duration > 0)) return;
+      trackerRef.current.saveNow(art.currentTime, art.duration);
+    };
+    art.on("video:pause", handlePauseOrEnd);
+    art.on("video:ended", handlePauseOrEnd);
+    art.on("video:seeked", handleSeeked);
 
     // --- Callback for Parent ---
     if (getInstance && typeof getInstance === "function") {
@@ -772,23 +648,16 @@ function KitsunePlayer({
         hlsInstanceRef.current = null;
       }
 
-      if (
-        art &&
-        art.duration > 0 &&
-        (hasMetMinWatchTimeRef.current || watchedRecordIdRef.current)
-      ) {
-        void ensureBookmarkAndSync(art.currentTime, art.duration);
+      if (art && art.duration > 0) {
+        trackerRef.current.flush(art.currentTime, art.duration);
       }
-
-      if (updateTimerRef.current) {
-        clearTimeout(updateTimerRef.current);
-        updateTimerRef.current = null;
-      }
+      playerReadyRef.current = false;
+      resumeAppliedRef.current = false;
 
       if (art) {
-        art.off("video:pause", handleInteractionUpdate);
-        art.off("video:seeked", handleInteractionUpdate);
-        art.off("video:ended", handleInteractionUpdate);
+        art.off("video:pause", handlePauseOrEnd);
+        art.off("video:seeked", handleSeeked);
+        art.off("video:ended", handlePauseOrEnd);
         art.off("video:timeupdate", handleTimeUpdate);
 
         art.pause();

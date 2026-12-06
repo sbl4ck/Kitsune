@@ -8,7 +8,7 @@ import { useAnimeStore } from "@/store/anime-store";
 import { Episode, IEpisodes } from "@/types/episodes";
 import Select, { ISelectOptions } from "./common/select";
 import { Input } from "./ui/input";
-import { Bookmark } from "@/hooks/use-get-bookmark";
+import { useAnimeProgress } from "@/hooks/use-watch-progress";
 
 type Props = {
   animeId: string;
@@ -16,7 +16,6 @@ type Props = {
   subOrDub?: { sub: number; dub: number };
   episodes: IEpisodes;
   isLoading: boolean;
-  bookmarks?: Bookmark[] | null;
 };
 
 const EpisodePlaylist = ({
@@ -25,8 +24,8 @@ const EpisodePlaylist = ({
   subOrDub,
   episodes,
   isLoading,
-  bookmarks,
 }: Props) => {
+  const { data: progressMap } = useAnimeProgress(animeId);
   const searchParams = useSearchParams();
 
   const episodeId = searchParams.get("episode");
@@ -188,7 +187,7 @@ const EpisodePlaylist = ({
                   variant={"list"}
                   episode={episode}
                   animeId={animeId}
-                  watchedEpisodes={bookmarks?.[0].expand.watchHistory}
+                  progress={progressMap?.[episode.number]}
                 />
               </div>
             ))}

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kitsune</string>
+    <string name="loading">Loading Kitsune…</string>
+    <string name="error_title">Can\'t reach your Kitsune server</string>
+    <string name="error_retry">Retry</string>
+    <string name="error_settings">Server settings</string>
+    <string name="settings_title">Kitsune server</string>
+    <string name="settings_hint">https://kitsune.example.com</string>
+    <string name="settings_help">Enter the address of your Kitsune web app (the Next.js server), for example https://kitsune.example.com or http://192.168.1.20:3000. Your account, watch history and resume points sync through that server\'s PocketBase.</string>
+    <string name="settings_save">Save &amp; open</string>
+    <string name="settings_cancel">Cancel</string>
+    <string name="settings_invalid">Enter a full URL starting with http:// or https://</string>
+    <string name="exit_confirm">Press back again to exit</string>
+    <string name="skip_intro">Skip intro</string>
+    <string name="skip_outro">Skip outro</string>
+    <string name="next_episode">Next episode</string>
+    <string name="resumed_from">Resumed from %1$s</string>
+    <string name="playback_error">Playback failed, trying another server…</string>
+    <string name="blocked_url">Blocked a stream that does not come from your Kitsune server.</string>
+</resources>

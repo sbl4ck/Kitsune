@@ -21,6 +21,8 @@ type Props = {
   href?: string;
   showGenre?: boolean;
   watchDetail?: WatchHistory | null;
+  /** Overrides the "Episode N - mm:ss / mm:ss" line. */
+  watchLabel?: string;
 };
 
 const AnimeCard = ({
@@ -59,6 +61,8 @@ const AnimeCard = ({
           height={100}
           width={100}
           className="w-full h-full object-cover"
+          loading="lazy"
+          decoding="async"
           unoptimized
         />
         {displayDetails && (
@@ -69,11 +73,15 @@ const AnimeCard = ({
               {props.watchDetail && (
                 <>
                   <p className="text-xs text-gray-400">
-                    Episode {props.watchDetail.episodeNumber} -{" "}
-                    {formatSecondsToMMSS(props.watchDetail.current)} /{" "}
-                    {formatSecondsToMMSS(props.watchDetail.timestamp)}
+                    {props.watchLabel ?? (
+                      <>
+                        Episode {props.watchDetail.episodeNumber} -{" "}
+                        {formatSecondsToMMSS(props.watchDetail.current)} /{" "}
+                        {formatSecondsToMMSS(props.watchDetail.timestamp)}
+                      </>
+                    )}
                   </p>
-                  <Progress value={percentage} />
+                  {percentage > 0 && <Progress value={percentage} />}
                 </>
               )}
               <div className="flex flex-wrap items-center gap-1.5 mt-0.5">

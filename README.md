@@ -16,6 +16,8 @@ Kitsune is a modern, open-source anime streaming web application built with [Nex
 - **Advanced Player**: Integrated ArtPlayer with custom HLS playback, audio/subtitles selector, and auto-skip for intro/outro.
 - **User Profiles & Sync**: Bookmarks and watch progress tracking powered by [PocketBase](https://pocketbase.io).
 - **Kitsune Companion**: Lightweight optional desktop helper to bypass ISP restrictions and CORS blocking.
+- **Resume & Watched Tracking**: Every episode remembers where you stopped and whether you finished it, synced through PocketBase (with an on-device fallback for guests).
+- **Android TV App**: Native APK with remote (D-pad) navigation and hardware-accelerated ExoPlayer playback.
 
 ---
 
@@ -88,6 +90,23 @@ Kitsune uses PocketBase to manage users, authentication, bookmarks, and watch hi
 4. Import the schema file located in [docs/pb.json](docs/pb.json).
 5. (Optional) Under **Settings > Auth Providers**, configure OAuth2 providers (Discord) if desired.
 
+### Watch progress (resume + watched episodes)
+
+Resume points and watched episodes are stored in the `watch_progress` collection: one row per user, anime and episode, holding the position, the duration and a `completed` flag. A unique index on (`user`, `animeId`, `episodeNumber`) prevents duplicates, and the API rules only let users read and write their own rows.
+
+**Existing installs** need to add the collection. Use either option:
+
+- Re-import [docs/pb.json](docs/pb.json) under **Settings > Import Collections** (merge; existing collections are kept), or
+- Copy [docs/pb_migrations/1765000000_created_watch_progress.js](docs/pb_migrations/1765000000_created_watch_progress.js) into your PocketBase `pb_migrations/` folder and restart PocketBase.
+
+How it behaves:
+
+- While playing, the position is saved every 10 s, and immediately on pause, seek, episode end, tab hide or app exit.
+- Opening an episode resumes from the saved position, unless you were less than 10 s in or within the last 30 s.
+- An episode counts as **watched** at 90 % and stays watched if you rewatch it. The playlist shows a check mark and a progress bar per episode.
+- **Continue Watching** on the home page and the details-page button resume an unfinished episode, or move on to the next one after a finished episode.
+- Guests get the same behaviour from local storage. The legacy `bookmarks.watchHistory` relation is still updated (at low frequency), so profile heatmaps and activity keep working.
+
 ---
 
 ## Kitsune Companion
@@ -116,6 +135,46 @@ go build -o kitsune-companion .
 ### Option B: Download Prebuilt Binary
 
 Download the precompiled binary for Windows, macOS, or Linux from the [GitHub Releases](https://github.com/dovakiin0/Kitsune/releases/latest) page and run it. It runs in the system tray and includes a local web UI at `http://127.0.0.1:43210/ui`.
+
+---
+
+## Android TV App
+
+The `android/` folder contains **Kitsune TV**, a native Android TV app (minimum Android 6.0). It hosts your Kitsune web app and adds what a browser can't do well on a TV:
+
+- **D-pad navigation**: the web UI switches to TV mode, with focus rings, remote-friendly navigation and no heavy blur or ambilight effects.
+- **Native playback**: episodes play in Media3/ExoPlayer with hardware decoding. It handles HLS and MP4 streams, subtitles (VTT/SRT/ASS), skipping or auto-skipping intros and outros, ±10 s seeking with left/right, and a **Next episode** button.
+- **Synced progress**: the native player reports its position back to the web app, which saves it to PocketBase. Resume points carry over between TV, desktop and mobile.
+
+### Get the APK
+
+- **CI build**: every push that touches `android/` runs the **Android TV APK** workflow. Download the `kitsune-tv-apk` artifact from the workflow run. Pushing a `tv-v*` tag (e.g. `tv-v1.0.0`) also attaches the APKs to a GitHub release.
+- **Local build** (needs JDK 17 and the Android SDK):
+
+  ```bash
+  cd android
+  ./gradlew assembleRelease -PkitsuneUrl=https://your-kitsune-host
+  # -> app/build/outputs/apk/release/app-release.apk
+  ```
+
+  `kitsuneUrl` is optional. Without it, the app asks for your server address on first launch (press **Menu** on the remote to change it later). The default can also be set for CI through the `KITSUNE_TV_URL` repository variable, or the workflow's manual-run input.
+
+### Install on the TV
+
+Enable *Developer options → USB/Network debugging* (or "Install unknown apps") on the TV, then:
+
+```bash
+adb connect <tv-ip>:5555
+adb install kitsune-tv-<version>.apk
+```
+
+### Release signing (optional)
+
+Without a keystore, the release APK is signed with the debug key; that's fine for sideloading. To sign with your own key, add these repository secrets: `KITSUNE_KEYSTORE_BASE64` (`base64 -w0 release.jks`), `KITSUNE_KEYSTORE_PASSWORD`, `KITSUNE_KEY_ALIAS` and `KITSUNE_KEY_PASSWORD`. For local builds, use an `android/keystore.properties` file with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`.
+
+> The TV app needs a reachable Kitsune server (the Next.js app from this repo, e.g. the Docker image below). Plain-HTTP LAN addresses such as `http://192.168.1.20:3000` are supported.
+>
+> To preview TV mode in a desktop browser, open the site with `?tv=1`; `?tv=0` turns it off.
 
 ---
 

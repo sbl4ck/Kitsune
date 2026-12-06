@@ -141,8 +141,10 @@ const Layout = (props: Props) => {
         setSelectedEpisode(episodeId);
       } else {
         const epNum = epNumberParam ? Number(epNumberParam) : 1;
+        const list = episodes.episodes;
         const matchedEp =
-          episodes.episodes.find((e) => e.number === epNum) || episodes.episodes[0];
+          list.find((e) => e.number === epNum) ||
+          (epNum > list[list.length - 1].number ? list[list.length - 1] : list[0]);
         if (matchedEp?.episodeId) {
           setSelectedEpisode(matchedEp.episodeId);
           if (typeof window !== "undefined") {
@@ -175,7 +177,6 @@ const Layout = (props: Props) => {
               subOrDub={anime?.anime.info.stats.episodes}
               episodes={episodes}
               isLoading={episodeLoading}
-              bookmarks={bookmarks}
             />
           )}
         </div>

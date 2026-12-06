@@ -1,4 +1,4 @@
-import React, { useCallback } from "react";
+import { useCallback } from "react";
 import { pb } from "@/lib/pocketbase";
 import { useAuthStore } from "@/store/auth-store";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -181,93 +181,8 @@ function useBookMarks({
     [auth?.id, queryClient],
   );
 
-  const syncWatchProgress = useCallback(
-    async (
-      bookmarkId: string | null,
-      watchedRecordId: string | null,
-      episodeData: {
-        episodeId?: string;
-        episodeNumber: number;
-        current: number;
-        duration: number;
-      },
-    ): Promise<string | null> => {
-      const isAuthenticated = pb.authStore.isValid || Boolean(auth?.id);
-      if (!isAuthenticated || !bookmarkId) return watchedRecordId;
-
-      const dataToSave: Record<string, any> = {
-        episodeNumber: episodeData.episodeNumber,
-        current: Math.round(episodeData.current),
-        timestamp: Math.round(episodeData.duration),
-      };
-
-      if (episodeData.episodeId) {
-        dataToSave.episodeId = episodeData.episodeId;
-      }
-
-      try {
-        let targetRecordId: string | null = watchedRecordId;
-
-        if (!targetRecordId) {
-          try {
-            const bookmarkRecord = await pb
-              .collection<Bookmark>("bookmarks")
-              .getOne(bookmarkId, {
-                expand: "watchHistory",
-                requestKey: null,
-              });
-            const existingHistory = bookmarkRecord.expand?.watchHistory || [];
-            const existingEpRecord = existingHistory.find(
-              (w) => Number(w.episodeNumber) === Number(episodeData.episodeNumber),
-            );
-            if (existingEpRecord) {
-              targetRecordId = existingEpRecord.id;
-            }
-          } catch (e) {
-            console.warn("Could not check existing watch history:", e);
-          }
-        }
-
-        if (targetRecordId) {
-          await pb
-            .collection("watched")
-            .update(targetRecordId, dataToSave, { requestKey: null });
-          queryClient.invalidateQueries({ queryKey: [GET_BOOKMARKS_KEY] });
-          return targetRecordId;
-        } else {
-          const newWatchedRecord = await pb
-            .collection("watched")
-            .create(dataToSave, { requestKey: null });
-
-          try {
-            await pb.collection("bookmarks").update(
-              bookmarkId,
-              {
-                "watchHistory+": newWatchedRecord.id,
-              },
-              { requestKey: null },
-            );
-            queryClient.invalidateQueries({ queryKey: [GET_BOOKMARKS_KEY] });
-            return newWatchedRecord.id;
-          } catch (error) {
-            console.error(
-              "Error updating bookmark with new watch record:",
-              error,
-            );
-            return null;
-          }
-        }
-      } catch (error) {
-        console.error("Error syncing watch progress:", error);
-        return watchedRecordId;
-      }
-    },
-    [auth?.id, queryClient],
-  );
-
   return {
     bookmarks,
-    syncWatchProgress,
     createOrUpdateBookMark,
     totalPages,
     isLoading,

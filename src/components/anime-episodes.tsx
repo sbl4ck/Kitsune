@@ -7,6 +7,7 @@ import { Search } from "lucide-react";
 import EpisodeCard from "./common/episode-card";
 import { useGetAllEpisodes } from "@/query/get-all-episodes";
 import { Episode } from "@/types/episodes";
+import { useAnimeProgress } from "@/hooks/use-watch-progress";
 import {
   Select,
   SelectContent,
@@ -27,6 +28,7 @@ const AnimeEpisodes = ({ animeId }: Props) => {
   const [selectedRange, setSelectedRange] = useState<string>("");
 
   const { data, isLoading } = useGetAllEpisodes(animeId);
+  const { data: progressMap } = useAnimeProgress(animeId);
 
   useEffect(() => {
     if (data) {
@@ -127,6 +129,7 @@ const AnimeEpisodes = ({ animeId }: Props) => {
             key={idx}
             className="self-center justify-self-center"
             animeId={animeId}
+            progress={progressMap?.[episode.number]}
           />
         ))}
         {!episodes.length && !isLoading && (

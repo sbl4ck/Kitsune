@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Kitsune" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/kitsune_bg</item>
+        <item name="android:colorAccent">@color/kitsune_pink</item>
+        <item name="android:colorPrimary">@color/kitsune_bg</item>
+        <item name="android:colorPrimaryDark">@color/kitsune_bg</item>
+        <item name="android:statusBarColor">@color/kitsune_bg</item>
+        <item name="android:navigationBarColor">@color/kitsune_bg</item>
+        <item name="android:windowFullscreen">true</item>
+    </style>
+
+    <style name="Theme.Kitsune.Player">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+
+    <style name="KitsuneButton" parent="android:Widget.Material.Button.Borderless">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minWidth">160dp</item>
+        <item name="android:background">@drawable/focus_button</item>
+        <item name="android:paddingStart">24dp</item>
+        <item name="android:paddingEnd">24dp</item>
+        <item name="android:paddingTop">12dp</item>
+        <item name="android:paddingBottom">12dp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">#FFFFFFFF</item>
+        <item name="android:textSize">18sp</item>
+        <item name="android:focusable">true</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+</resources>
