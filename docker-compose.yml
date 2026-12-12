@@ -4,7 +4,7 @@ services:
       # Always build from the latest commit of the branch on GitHub, fetched over
       # SSH. Override the branch with KITSUNE_BRANCH in .env if needed.
       # To build your local checkout instead, set `context: .`
-      context: git@github.com:sbl4ck/Kitsune.git#${KITSUNE_BRANCH:-claude/elegant-hypatia-oat4p5}
+      context: git@github.com:sbl4ck/Kitsune.git#${KITSUNE_BRANCH:-claude/focused-albattani-rikkml}
       dockerfile: Dockerfile
       # How BuildKit authenticates to GitHub when cloning:
       #   - unset: use your SSH agent (run `ssh-add` first; see README)
@@ -30,6 +30,13 @@ services:
     environment:
       - NEXT_PUBLIC_POCKETBASE_URL=${NEXT_PUBLIC_POCKETBASE_URL:-http://localhost:8090}
       - REDIS_URL=redis://redis:6379
+      # Extra folder searched for a newer Kitsune TV APK (see volumes below).
+      - KITSUNE_APK_DIR=/app/tv-apk
+    # The image already contains the Kitsune TV APK (download page: /tv, direct
+    # link: /apk). To serve a newer APK without rebuilding, uncomment this and
+    # drop the .apk into ./tv-apk next to this file; the newest one wins.
+    # volumes:
+    #   - ./tv-apk:/app/tv-apk:ro
     depends_on:
       - redis
 

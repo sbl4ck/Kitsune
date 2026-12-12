@@ -48,6 +48,9 @@ RUN adduser -S nextjs -u 1001
 
 COPY --from=builder /app/public ./public
 
+# Kitsune TV APK, served at /tv (download page) and /apk (direct download).
+COPY --from=builder /app/tv ./tv
+
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone/ ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static/ ./.next/static/
 

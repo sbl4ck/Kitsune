@@ -148,6 +148,7 @@ The `android/` folder contains **Kitsune TV**, a native Android TV app (minimum 
 
 ### Get the APK
 
+- **From your Kitsune server** (easiest on Fire TV): the Docker image ships the APK. Open `http://<server-ip>:3000/tv` for a download page, or type `http://<server-ip>:3000/apk` into the **Downloader** app to download and install it directly. To serve a newer APK without rebuilding the image, uncomment the `tv-apk` volume in `docker-compose.yml` and put the `.apk` in `./tv-apk`. The newest APK in that folder or the image wins. The bundled copy lives in `tv/` in this repo.
 - **CI build**: every push that touches `android/` runs the **Android TV APK** workflow. Download the `kitsune-tv-apk` artifact from the workflow run. Pushing a `tv-v*` tag (e.g. `tv-v1.0.0`) also attaches the APKs to a GitHub release.
 - **Local build** (needs JDK 17 and the Android SDK):
 
@@ -161,7 +162,14 @@ The `android/` folder contains **Kitsune TV**, a native Android TV app (minimum 
 
 ### Install on the TV
 
-Enable *Developer options → USB/Network debugging* (or "Install unknown apps") on the TV, then:
+**Fire TV, no computer needed:**
+
+1. Settings → My Fire TV → Developer options: turn on **Apps from Unknown Sources**. On newer models this is **Install unknown apps**, then allow **Downloader**. If Developer options is hidden, open Settings → My Fire TV → About and press OK on the device name 7 times.
+2. Install **Downloader** (by AFTVnews) from the Amazon Appstore.
+3. In Downloader, type `http://<server-ip>:3000/apk` and choose **Install**.
+4. Open Kitsune and enter `http://<server-ip>:3000` as the server.
+
+**With adb:** enable *Developer options → USB/Network debugging* (or "Install unknown apps") on the TV *Developer options → USB/Network debugging* (or "Install unknown apps") on the TV, then:
 
 ```bash
 adb connect <tv-ip>:5555
@@ -207,7 +215,7 @@ Set these in a `.env` file next to `docker-compose.yml` (they are baked into
 the browser bundle at build time):
 
 ```bash
-KITSUNE_BRANCH=claude/elegant-hypatia-oat4p5
+KITSUNE_BRANCH=claude/focused-albattani-rikkml
 NEXT_PUBLIC_POCKETBASE_URL=https://your-pocketbase.example.com
 ```
 
