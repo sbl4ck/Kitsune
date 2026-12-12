@@ -50,7 +50,8 @@ export function isLocalProxyActive(): boolean {
 
 export async function resolveApiEndpoint(path: string): Promise<string> {
   const cleanPath = path.startsWith("/") ? path : `/${path}`;
-  await detectLocalProxy();
+  // Warm the companion probe without making the API call wait on it.
+  void detectLocalProxy();
   return `/api${cleanPath}`;
 }
 

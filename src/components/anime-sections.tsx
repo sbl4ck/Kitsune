@@ -28,7 +28,7 @@ const AnimeSections = ({
   hasNextPage = false,
   onPageChange,
 }: Props) => {
-  if (loading || !animeList?.length) return <LoadingSkeleton />;
+  if (!animeList?.length) return loading ? <LoadingSkeleton /> : null;
   return (
     <Container className="flex flex-col gap-5 py-10 items-center lg:items-start ">
       <h5 className="text-2xl font-bold text-white">{sectionTitle}</h5>

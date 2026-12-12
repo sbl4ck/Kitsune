@@ -16,6 +16,7 @@ const geistSans = localFont({
   src: "./fonts/GeistVF.woff",
   variable: "--font-geist-sans",
   weight: "100 900",
+  display: "swap",
 });
 // const geistMono = localFont({
 //   src: "./fonts/GeistMonoVF.woff",
@@ -63,9 +64,9 @@ export default function RootLayout({
       <head>
         <Script
           src="https://www.googletagmanager.com/gtag/js?id=G-X9RZ58XPH1"
-          strategy="afterInteractive"
+          strategy="lazyOnload"
         />
-        <Script id="google-analytics" strategy="afterInteractive">
+        <Script id="google-analytics" strategy="lazyOnload">
           {`
           window.dataLayer = window.dataLayer || [];
           function gtag(){dataLayer.push(arguments);}
@@ -74,6 +75,9 @@ export default function RootLayout({
           gtag('config', 'G-X9RZ58XPH1');`}
         </Script>
         <link rel="icon" href="/icon.png" type="image/png" sizes="192x192" />
+        {/* Warm up connections to the image CDN and API used on almost every page. */}
+        <link rel="preconnect" href="https://s4.anilist.co" />
+        <link rel="dns-prefetch" href="https://s4.anilist.co" />
       </head>
       <body
         className={`${geistSans.className} antialiased max-w-[100vw] overflow-x-hidden`}

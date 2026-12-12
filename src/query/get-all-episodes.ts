@@ -99,10 +99,8 @@ const fetchAniListEpisodesFallback = async (
 
 const getAllEpisodes = async (animeId: string): Promise<IEpisodesData> => {
   try {
-    const endpointUrl = await resolveApiEndpoint(`/episodes/${animeId}`);
-    const res = endpointUrl.startsWith("http")
-      ? await fetch(endpointUrl).then(async (r) => ({ data: await r.json() }))
-      : await api.get<EpisodeResponse>(`/episodes/${animeId}`);
+    void resolveApiEndpoint(`/episodes/${animeId}`);
+    const res = await api.get<EpisodeResponse>(`/episodes/${animeId}`);
     const data: any = res.data;
 
     const providersMap: Record<string, any> = { ...(data.providers || {}) };
@@ -122,31 +120,31 @@ const getAllEpisodes = async (animeId: string): Promise<IEpisodesData> => {
       return (idxA === -1 ? 99 : idxA) - (idxB === -1 ? 99 : idxB);
     });
 
-    // Index every provider's episodes by number once (O(total episodes)).
-    // The previous nested .find() scan was O(episodes x providers x episodes),
-    // which froze the UI for long-running series (1000+ episodes).
-    type RawEp = { id: string; number: number | string; title?: string; filler?: boolean };
+    // Single linear pass over every provider list. For each episode number keep
+    // the first sub entry by provider priority, else the first dub entry.
+    // (Long series have 1000+ episodes across a dozen providers, so the old
+    // per-episode .find() scan was O(episodes^2 * providers).)
     const subEpNumbers = new Set<number>();
     const dubEpNumbers = new Set<number>();
-    const subByProvider: Map<number, RawEp>[] = [];
-    const dubByProvider: Map<number, RawEp>[] = [];
+    const firstSub = new Map<number, any>();
+    const firstDub = new Map<number, any>();
 
     for (const pName of providerNames) {
       const pData = providersMap[pName]?.episodes;
-      const subMap = new Map<number, RawEp>();
-      const dubMap = new Map<number, RawEp>();
-      for (const ep of (pData?.sub ?? []) as RawEp[]) {
-        const n = Number(ep.number);
-        subEpNumbers.add(n);
-        if (!subMap.has(n)) subMap.set(n, ep);
+      if (Array.isArray(pData?.sub)) {
+        for (const ep of pData.sub) {
+          const n = Number(ep?.number);
+          subEpNumbers.add(n);
+          if (!firstSub.has(n)) firstSub.set(n, ep);
+        }
       }
-      for (const ep of (pData?.dub ?? []) as RawEp[]) {
-        const n = Number(ep.number);
-        dubEpNumbers.add(n);
-        if (!dubMap.has(n)) dubMap.set(n, ep);
+      if (Array.isArray(pData?.dub)) {
+        for (const ep of pData.dub) {
+          const n = Number(ep?.number);
+          dubEpNumbers.add(n);
+          if (!firstDub.has(n)) firstDub.set(n, ep);
+        }
       }
-      subByProvider.push(subMap);
-      dubByProvider.push(dubMap);
     }
 
     const allEpisodeNumbers = Array.from(
@@ -156,19 +154,7 @@ const getAllEpisodes = async (animeId: string): Promise<IEpisodesData> => {
       .sort((a, b) => a - b);
 
     const episodeList: Episode[] = allEpisodeNumbers.map((epNum) => {
-      // Same precedence as before: first provider with a sub wins; otherwise
-      // the first provider (in priority order) that has a dub.
-      let epDetail: RawEp | null = null;
-      for (let i = 0; i < providerNames.length; i++) {
-        const subMatch = subByProvider[i].get(epNum);
-        if (subMatch) {
-          epDetail = subMatch;
-          break;
-        }
-        const dubMatch = dubByProvider[i].get(epNum);
-        if (dubMatch && !epDetail) epDetail = dubMatch;
-      }
-
+      const epDetail = firstSub.get(epNum) ?? firstDub.get(epNum) ?? null;
       return {
         title: epDetail?.title || `Episode ${epNum}`,
         episodeId: epDetail?.id || `${epNum}`,
@@ -205,10 +191,15 @@ const getAllEpisodes = async (animeId: string): Promise<IEpisodesData> => {
   }
 };
 
+export const allEpisodesQueryOptions = (animeId: string) => ({
+  queryFn: () => getAllEpisodes(animeId),
+  queryKey: [GET_ALL_EPISODES, animeId],
+  staleTime: 1000 * 60 * 2,
+});
+
 export const useGetAllEpisodes = (animeId: string) => {
   return useQuery({
-    queryFn: () => getAllEpisodes(animeId),
-    queryKey: [GET_ALL_EPISODES, animeId],
+    ...allEpisodesQueryOptions(animeId),
     enabled: !!animeId,
   });
 };

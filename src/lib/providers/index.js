@@ -13,11 +13,11 @@ import animedunyaHandler           from "./providers/animedunya.js";
 import animeonsenHandler           from "./providers/animeonsen.js";
 import anipmHandler                from "./providers/anipm.js";
 import { getEpisodesResponse, getFilteredEpisodesResponse } from "./core/episode-cache.js";
-import { resolveProviders }         from "./core/episode-strategy.js";
+import { resolveProviders, hasTimedOutProviders } from "./core/episode-strategy.js";
 import { getAsync, setAsync, isFresh, mapTTL, WATCH_TTL, _CACHE_ENABLED } from "./core/smartcache.js";
 
-function json(data, status = 200) {
-  return new Response(JSON.stringify(data, null, 2), {
+function json(data, status = 200, cacheControl = "public, max-age=300") {
+  return new Response(JSON.stringify(data), {
     status,
     headers: {
       "Content-Type": "application/json",
@@ -25,9 +25,15 @@ function json(data, status = 200) {
       "Access-Control-Allow-Methods": "GET, OPTIONS",
       "Access-Control-Allow-Headers": "*",
       "Access-Control-Allow-Private-Network": "true",
-      "Cache-Control": "public, max-age=300",
+      "Cache-Control": cacheControl,
     },
   });
+}
+
+// Episode lists missing providers that timed out must not be cached by the
+// browser, so a reload picks up those providers once they finish.
+function episodesJson(data) {
+  return hasTimedOutProviders(data) ? json(data, 200, "no-store") : json(data);
 }
 
 function rewriteRequest(request, newPath) {
@@ -45,6 +51,7 @@ async function fetchAniSkipIntervals(anilistId, epNum) {
     if (!malId || !epNum) return { intro, outro };
     const res = await fetch(
       `https://api.aniskip.com/v2/skip-times/${malId}/${epNum}?types[]=op&types[]=ed&episodeLength=0`,
+      { signal: AbortSignal.timeout(4000) },
     ).catch(() => null);
     if (!res?.ok) return { intro, outro };
     const skipJson = await res.json().catch(() => null);
@@ -168,14 +175,25 @@ async function cachedWatch(cacheKey, handlerFn, ttl = WATCH_TTL) {
   }
 
   const promise = (async () => {
+    // Skip times only depend on the cache key, so look them up while the
+    // provider resolves the stream instead of afterwards.
+    const parts = String(cacheKey).split(":");
+    const keyAnilistId = Number(parts[2]) || 0;
+    const keyEpNum = Number(parts[4]) || 0;
+    const skipPromise = keyAnilistId && keyEpNum
+      ? fetchAniSkipIntervals(keyAnilistId, keyEpNum)
+      : null;
+    skipPromise?.catch(() => {});
+
     const response = await handlerFn();
     if (response.status === 200) {
       try {
         const rawData = await response.clone().json();
-        const parts = String(cacheKey).split(":");
-        const anilistId = Number(parts[2] || rawData?.anilistId) || 0;
-        const epNum = Number(parts[4] || rawData?.episode) || 1;
-        const skipTimes = await fetchAniSkipIntervals(anilistId, epNum);
+        const anilistId = keyAnilistId || Number(rawData?.anilistId) || 0;
+        const epNum = keyEpNum || Number(rawData?.episode) || 1;
+        const skipTimes = skipPromise
+          ? await skipPromise
+          : await fetchAniSkipIntervals(anilistId, epNum);
         const enriched = normalizeWatchPayload(rawData, skipTimes);
         await setAsync(cacheKey, enriched, ttl);
         return json(enriched, 200);
@@ -240,7 +258,7 @@ export default {
       try {
         const data = await getFilteredEpisodesResponse(anilistId, resolved, includeMap);
         if (unknown.length) data._unknownProviders = unknown;
-        return json(data);
+        return episodesJson(data);
       } catch (e) {
         return json({ error: e.message }, 500);
       }
@@ -250,7 +268,7 @@ export default {
     if (m) {
       const anilistId = m[1];
       try {
-        return json(await getEpisodesResponse(anilistId, env));
+        return episodesJson(await getEpisodesResponse(anilistId, env));
       } catch (e) {
         return json({ error: e.message }, 500);
       }

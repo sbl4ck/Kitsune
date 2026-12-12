@@ -1,6 +1,6 @@
 import { GET_EPISODE_DATA } from "@/constants/query-keys";
 import { api } from "@/lib/api";
-import { resolveApiEndpoint } from "@/lib/local-proxy";
+import { detectLocalProxy } from "@/lib/local-proxy";
 import { IEpisodeSource, Source, Track } from "@/types/episodes";
 import { StreamSourceItem, WatchSourcesResponse } from "@/types/miruro-api";
 import { useQuery } from "@tanstack/react-query";
@@ -22,10 +22,12 @@ const getEpisodeData = async (
     };
   }
 
-  const endpointUrl = await resolveApiEndpoint(cleanId);
-  const res = endpointUrl.startsWith("http")
-    ? await fetch(endpointUrl).then(async (r) => ({ data: (await r.json()) as WatchSourcesResponse }))
-    : await api.get<WatchSourcesResponse>(cleanId);
+  // The companion probe decides which proxy the player uses, so it must settle
+  // before we return, but it runs in parallel with the source request.
+  const [res] = await Promise.all([
+    api.get<WatchSourcesResponse>(cleanId),
+    detectLocalProxy(),
+  ]);
   const data = res.data;
 
   const parts = cleanId.split("/");

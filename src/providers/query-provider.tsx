@@ -15,6 +15,12 @@ const QueryProvider = (props: Props) => {
           queries: {
             refetchOnWindowFocus: false,
             staleTime: 1000 * 60 * 5,
+            // Keep data around so back/forward navigation renders instantly.
+            gcTime: 1000 * 60 * 30,
+            // The default (3 retries with 1s/2s/4s backoff) could stall a
+            // failing request for ~7s before the UI fell back.
+            retry: 1,
+            retryDelay: 800,
           },
         },
       }),

@@ -12,7 +12,6 @@ import {
 import Button from "./common/custom-button";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { cn } from "@/lib/utils";
-import BlurFade from "./ui/blur-fade";
 import { ROUTES } from "@/constants/routes";
 
 type Props = {
@@ -48,7 +47,8 @@ const AnimeCarousel = (props: Props) => {
       <Carousel className="w-full" setApi={setApi} opts={{}}>
         <CarouselContent className="w-full">
           {props.anime?.map((ani, idx) => (
-            <BlurFade key={idx} delay={idx * 0.05} inView>
+            // Plain wrapper keeps the original slide sizing (cards size to content).
+            <div key={idx} className="kitsune-fade-up" style={{ animationDuration: "0.35s", animationDelay: `${Math.min(idx * 0.03, 0.35)}s` }}>
               <CarouselItem
                 key={idx}
                 className="lg:basis-[1/5] basis-[1/2] sm:basis-[1/3] md:basis-[1/4] xl:basis-[1/6] 2xl:basis-[1/7]"
@@ -62,7 +62,7 @@ const AnimeCarousel = (props: Props) => {
                   className="self-center justify-self-center min-w-[12rem]"
                 />
               </CarouselItem>
-            </BlurFade>
+            </div>
           ))}
         </CarouselContent>
       </Carousel>

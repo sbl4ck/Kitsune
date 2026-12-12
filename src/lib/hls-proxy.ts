@@ -19,6 +19,42 @@ interface CachedProxyPayload {
 
 const proxyInflight = new Map<string, Promise<ProxyResult>>();
 
+// Small in-process LRU for manifests, subtitles and keys, checked before Redis.
+const MEM_CACHE_MAX_ENTRIES = 400;
+const MEM_CACHE_TTL_MS = 10 * 60 * 1000;
+const memCache = new Map<
+  string,
+  { body: Uint8Array; contentType: string; cacheControl: string; expiresAt: number }
+>();
+
+function memCacheGet(key: string) {
+  const hit = memCache.get(key);
+  if (!hit) return null;
+  memCache.delete(key);
+  if (hit.expiresAt < Date.now()) return null;
+  memCache.set(key, hit); // refresh LRU position
+  return hit;
+}
+
+function memCacheSet(key: string, body: Uint8Array, contentType: string, cacheControl: string) {
+  memCache.delete(key);
+  if (memCache.size >= MEM_CACHE_MAX_ENTRIES) {
+    const oldest = memCache.keys().next().value;
+    if (oldest !== undefined) memCache.delete(oldest);
+  }
+  memCache.set(key, { body, contentType, cacheControl, expiresAt: Date.now() + MEM_CACHE_TTL_MS });
+}
+
+function cacheResult(key: string, body: Buffer, contentType: string, cacheControl: string) {
+  memCacheSet(key, new Uint8Array(body), contentType, cacheControl);
+  const payload: CachedProxyPayload = {
+    contentType,
+    cacheControl,
+    bodyBase64: body.toString("base64"),
+  };
+  void redisSet(key, JSON.stringify(payload), PROXY_CACHE_TTL_MS);
+}
+
 const FLIX_IMAGE_SEGMENT_XOR_KEY = Uint8Array.from([
   157, 42, 241, 71, 179, 142, 92, 112,
   166, 25, 228, 59, 216, 98, 15, 197,
@@ -231,17 +267,32 @@ export async function handleHlsProxyRequest(
         .digest("hex")}`
     : "";
 
+  const memHit = cacheable ? memCacheGet(cacheKey) : null;
+  if (memHit) {
+    return new Response(memHit.body.slice() as BodyInit, {
+      status: 200,
+      headers: {
+        ...CORS_PNA_HEADERS,
+        "Content-Type": memHit.contentType,
+        "Cache-Control": memHit.cacheControl,
+      },
+    });
+  }
+
   const cachedRaw = cacheable ? await redisGet(cacheKey) : null;
   if (cachedRaw) {
     try {
       const parsed = JSON.parse(cachedRaw) as CachedProxyPayload;
       if (parsed?.bodyBase64 && parsed?.contentType) {
-        return new Response(Buffer.from(parsed.bodyBase64, "base64") as BodyInit, {
+        const body = new Uint8Array(Buffer.from(parsed.bodyBase64, "base64"));
+        const cacheControl = parsed.cacheControl || "public, max-age=1800";
+        memCacheSet(cacheKey, body, parsed.contentType, cacheControl);
+        return new Response(body.slice() as BodyInit, {
           status: 200,
           headers: {
             ...CORS_PNA_HEADERS,
             "Content-Type": parsed.contentType,
-            "Cache-Control": parsed.cacheControl || "public, max-age=1800",
+            "Cache-Control": cacheControl,
           },
         });
       }
@@ -435,13 +486,8 @@ export async function handleHlsProxyRequest(
           .join("\n");
 
         const manifestBuf = Buffer.from(rewrittenManifest, "utf8");
-        if (manifestBuf.byteLength <= MAX_REDIS_CACHE_BYTES) {
-          const payload: CachedProxyPayload = {
-            contentType: "application/vnd.apple.mpegurl",
-            cacheControl: "no-cache",
-            bodyBase64: manifestBuf.toString("base64"),
-          };
-          void redisSet(cacheKey, JSON.stringify(payload), PROXY_CACHE_TTL_MS);
+        if (cacheable && manifestBuf.byteLength <= MAX_REDIS_CACHE_BYTES) {
+          cacheResult(cacheKey, manifestBuf, "application/vnd.apple.mpegurl", "no-cache");
         }
 
         return {
@@ -472,12 +518,7 @@ export async function handleHlsProxyRequest(
 
     // Cache subtitles & small assets (<= 256KB) in Redis; skip large video segments to avoid OOM
     if (cacheable && !unwrapped && finalBody.byteLength <= MAX_REDIS_CACHE_BYTES && !finalContentType.includes("video/")) {
-      const payload: CachedProxyPayload = {
-        contentType: finalContentType,
-        cacheControl: "public, max-age=3600",
-        bodyBase64: finalBody.toString("base64"),
-      };
-      void redisSet(cacheKey, JSON.stringify(payload), PROXY_CACHE_TTL_MS);
+      cacheResult(cacheKey, finalBody, finalContentType, "public, max-age=3600");
     }
 
     return {

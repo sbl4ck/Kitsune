@@ -17,6 +17,11 @@ class LightweightRedisClient {
   private connecting: Promise<boolean> | null = null;
   private queue: PendingCommand[] = [];
   private buffer: Buffer = Buffer.alloc(0);
+  // Incoming chunks not yet merged into `buffer`. Merging only once enough bytes
+  // have arrived keeps large replies O(n) instead of re-copying on every chunk.
+  private pendingChunks: Buffer[] = [];
+  private pendingLength = 0;
+  private needBytes = 0;
   private lastFailAt = 0;
 
   private getUrl(): URL | null {
@@ -74,7 +79,10 @@ class LightweightRedisClient {
         return { parsed: true, value: null };
       }
       const totalNeeded = lineEnd + 2 + len + 2;
-      if (this.buffer.length < totalNeeded) return { parsed: false };
+      if (this.buffer.length < totalNeeded) {
+        this.needBytes = totalNeeded;
+        return { parsed: false };
+      }
       const strVal = this.buffer
         .subarray(lineEnd + 2, lineEnd + 2 + len)
         .toString("utf8");
@@ -107,6 +115,7 @@ class LightweightRedisClient {
   }
 
   private drainBuffer() {
+    this.needBytes = 0;
     while (this.queue.length > 0 && this.buffer.length > 0) {
       const res = this.parseNext();
       if (!res.parsed) break;
@@ -123,6 +132,9 @@ class LightweightRedisClient {
     this.connected = false;
     this.connecting = null;
     this.buffer = Buffer.alloc(0);
+    this.pendingChunks = [];
+    this.pendingLength = 0;
+    this.needBytes = 0;
     if (sock && !sock.destroyed) {
       sock.destroy();
     }
@@ -152,6 +164,8 @@ class LightweightRedisClient {
       const sock = isTls
         ? tls.connect({ host, port, servername: host })
         : net.createConnection({ host, port });
+      sock.setNoDelay(true);
+      sock.setKeepAlive(true, 30_000);
 
       const connectTimer = setTimeout(() => {
         sock.destroy();
@@ -164,6 +178,9 @@ class LightweightRedisClient {
         clearTimeout(connectTimer);
         this.socket = sock;
         this.buffer = Buffer.alloc(0);
+        this.pendingChunks = [];
+        this.pendingLength = 0;
+        this.needBytes = 0;
 
         const password = decodeURIComponent(u.password || "");
         const username = decodeURIComponent(u.username || "");
@@ -192,7 +209,16 @@ class LightweightRedisClient {
 
       sock.on("data", (chunk: Buffer) => {
         if (sock !== this.socket) return;
-        this.buffer = Buffer.concat([this.buffer, chunk]);
+        this.pendingChunks.push(chunk);
+        this.pendingLength += chunk.length;
+        if (this.buffer.length + this.pendingLength < this.needBytes) return;
+        this.buffer = this.buffer.length
+          ? Buffer.concat([this.buffer, ...this.pendingChunks])
+          : this.pendingChunks.length === 1
+            ? this.pendingChunks[0]
+            : Buffer.concat(this.pendingChunks);
+        this.pendingChunks = [];
+        this.pendingLength = 0;
         this.drainBuffer();
       });
 
@@ -263,9 +289,26 @@ export async function redisDel(...keys: string[]): Promise<void> {
 }
 
 export async function redisKeys(pattern: string): Promise<string[]> {
-  const res = await redisClient.exec(["KEYS", `kitsune:${pattern}`]);
-  if (!Array.isArray(res)) return [];
-  return res.map((k: string) => String(k).replace(/^kitsune:/, ""));
+  // SCAN instead of KEYS so a large keyspace never blocks the Redis server.
+  const out: string[] = [];
+  let cursor = "0";
+  for (let i = 0; i < 1000; i++) {
+    const res = await redisClient.exec([
+      "SCAN",
+      cursor,
+      "MATCH",
+      `kitsune:${pattern}`,
+      "COUNT",
+      500,
+    ]);
+    if (!Array.isArray(res) || res.length < 2) break;
+    cursor = String(res[0]);
+    if (Array.isArray(res[1])) {
+      for (const k of res[1]) out.push(String(k).replace(/^kitsune:/, ""));
+    }
+    if (cursor === "0") break;
+  }
+  return out;
 }
 
 export function isRedisConfigured(): boolean {

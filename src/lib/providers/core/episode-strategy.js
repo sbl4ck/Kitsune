@@ -47,9 +47,13 @@ async function withCache(key, status, fetchFn) {
     return entry.data;
   }
 
-  const data = await fetchFn();
-  await setAsync(key, data, ttl, refreshAfter);
-  return data;
+  // Share one upstream fetch per key, so a provider that is still loading in the
+  // background (after a soft timeout) is not fetched a second time.
+  return dedupe(key, async () => {
+    const data = await fetchFn();
+    await setAsync(key, data, ttl, refreshAfter);
+    return data;
+  });
 }
 
 function orderEpisodeFields(data) {
@@ -66,6 +70,66 @@ function orderEpisodeFields(data) {
       : list,
   ]));
   return { ...data, episodes };
+}
+
+function readTimeoutEnv() {
+  try {
+    const n = Number(typeof process !== "undefined" ? process.env?.PROVIDER_TIMEOUT_MS : undefined);
+    return Number.isFinite(n) && n >= 0 ? n : undefined;
+  } catch { return undefined; }
+}
+
+// How long a page load waits for the episode lists of all providers. Providers
+// still loading after this are left out of the response but keep running in the
+// background and fill their own cache, so the next load includes them.
+// 0 disables the limit. If no provider has returned episodes by then, the
+// response waits for the first one that does (or for all to finish).
+export const PROVIDER_SOFT_TIMEOUT_MS = readTimeoutEnv() ?? 6000;
+
+function hasEpisodes(data) {
+  const eps = data?.episodes;
+  if (!eps || typeof eps !== "object") return false;
+  return Object.values(eps).some((list) => Array.isArray(list) && list.length > 0);
+}
+
+async function settleProviders(tasks, timeoutMs) {
+  const results = {};
+  const pending = tasks.map(([name, fn]) =>
+    safe(name, fn).then((r) => { results[name] = r; return r; })
+  );
+  const all = Promise.all(pending);
+
+  if (timeoutMs > 0) {
+    let timer;
+    const deadline = new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); });
+    await Promise.race([all, deadline]);
+    clearTimeout(timer);
+
+    const anyEpisodes = () => Object.values(results).some((r) => r.ok && hasEpisodes(r.data));
+    if (!anyEpisodes()) {
+      const firstWithEpisodes = new Promise((resolve) => {
+        for (const p of pending) p.then((r) => { if (r.ok && hasEpisodes(r.data)) resolve(); });
+      });
+      await Promise.race([all, firstWithEpisodes]);
+    }
+  } else {
+    await all;
+  }
+
+  const out = {};
+  for (const [name] of tasks) {
+    const r = results[name];
+    if (!r) {
+      out[name] = { error: `timed out after ${timeoutMs}ms (still loading in background)`, timedOut: true };
+    } else {
+      out[name] = r.ok ? r.data : { error: r.error, stack: r.stack };
+    }
+  }
+  return out;
+}
+
+export function hasTimedOutProviders(providerResult) {
+  return Object.values(providerResult ?? {}).some((entry) => entry?.timedOut);
 }
 
 async function safe(label, fn) {
@@ -116,52 +180,16 @@ function providerFns(anilistId, status, ctx) {
   };
 }
 
-export async function buildFilteredEpisodesWithCache(anilistId, providers, media, anizip) {
+export async function buildFilteredEpisodesWithCache(anilistId, providers, media, anizip, { timeoutMs = PROVIDER_SOFT_TIMEOUT_MS } = {}) {
   const status = media?.status ?? "RELEASING";
   const ctx  = { media, anizip, maxPages: undefined };
   const fns  = providerFns(anilistId, status, ctx);
-
-  const pairs = await Promise.all(
-    [...providers].map(async (name) => {
-      const result = await safe(name, fns[name]);
-      return [name, result.ok ? result.data : { error: result.error, stack: result.stack }];
-    })
-  );
-
-  return Object.fromEntries(pairs);
+  return settleProviders([...providers].map((name) => [name, fns[name]]), timeoutMs);
 }
 
-export async function buildEpisodesWithCache(anilistId, media, anizip) {
+export async function buildEpisodesWithCache(anilistId, media, anizip, { timeoutMs = PROVIDER_SOFT_TIMEOUT_MS } = {}) {
   const status = media?.status ?? "RELEASING";
   const ctx = { media, anizip, maxPages: undefined };
-
-  const [mkissa, reanime, anikoto, animegg, animenosub, anizone, aniwaves, senshi, kaa, animedunya, animeonsen, anipm] = await Promise.all([
-    safe("mkissa",     () => withCache(`epv:match2:mkissa:${anilistId}`,     status, () => mkissaEpisodes(anilistId, ctx))),
-    safe("reanime",    () => withCache(`epv:match2:reanime:${anilistId}`,    status, () => reanimeEpisodes(anilistId, ctx))),
-    safe("anikoto",    () => withCache(`epv:match2:anikoto:${anilistId}`,    status, () => anikotoEpisodes(anilistId, ctx))),
-    safe("animegg",    () => withCache(`epv:match2:animegg:${anilistId}`,    status, () => animeggEpisodes(anilistId, ctx))),
-    safe("animenosub", () => withCache(`epv:match2:animenosub:${anilistId}`, status, () => animenosubEpisodes(anilistId, ctx))),
-    safe("anizone",    () => withCache(`epv:match2:anizone:${anilistId}`,    status, () => anizoneEpisodes(anilistId, ctx))),
-    safe("aniwaves",   () => withCache(`epv:match2:aniwaves:${anilistId}`,   status, () => aniwavesEpisodes(anilistId, ctx))),
-    safe("senshi",     () => withCache(`epv:senshi:${anilistId}`,     status, () => senshiEpisodes(anilistId, ctx))),
-    safe("kaa",        () => withCache(`epv:match2:kaa:${anilistId}`,        status, () => kaaEpisodes(anilistId, ctx))),
-    safe("animedunya", () => withCache(`epv:animedunya:${anilistId}`, status, () => animedunyaEpisodes(anilistId, ctx))),
-    safe("animeonsen", () => withCache(`epv:match2:animeonsen:${anilistId}`, status, () => animeonsenEpisodes(anilistId, ctx))),
-    safe("anipm",      () => withCache(`epv:match2:anipm:${anilistId}`,      status, () => anipmEpisodes(anilistId, ctx))),
-  ]);
-
-  return {
-    mkissa:      mkissa.ok      ? mkissa.data      : { error: mkissa.error,      stack: mkissa.stack },
-    reanime:     reanime.ok     ? reanime.data     : { error: reanime.error,     stack: reanime.stack },
-    anikoto:     anikoto.ok     ? anikoto.data     : { error: anikoto.error,     stack: anikoto.stack },
-    animegg:     animegg.ok     ? animegg.data     : { error: animegg.error,     stack: animegg.stack },
-    animenosub:  animenosub.ok  ? animenosub.data  : { error: animenosub.error,  stack: animenosub.stack },
-    anizone:     anizone.ok     ? anizone.data     : { error: anizone.error,     stack: anizone.stack },
-    aniwaves:    aniwaves.ok    ? aniwaves.data    : { error: aniwaves.error,    stack: aniwaves.stack },
-    senshi:      senshi.ok      ? senshi.data      : { error: senshi.error,      stack: senshi.stack },
-    kaa:         kaa.ok         ? kaa.data         : { error: kaa.error,         stack: kaa.stack },
-    animedunya:  animedunya.ok  ? animedunya.data  : { error: animedunya.error,  stack: animedunya.stack },
-    animeonsen:  animeonsen.ok  ? animeonsen.data  : { error: animeonsen.error,  stack: animeonsen.stack },
-    anipm:       anipm.ok       ? anipm.data       : { error: anipm.error,       stack: anipm.stack },
-  };
+  const fns = providerFns(anilistId, status, ctx);
+  return settleProviders(Object.entries(fns), timeoutMs);
 }

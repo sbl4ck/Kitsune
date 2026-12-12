@@ -15,19 +15,10 @@ import Hls from "hls.js";
 import { IEpisodeServers, IEpisodeSource, IEpisodes } from "@/types/episodes"; // Adjust path as needed
 import loadingImage from "@/assets/genkai.gif"; // Adjust path as needed
 import artplayerPluginHlsControl from "artplayer-plugin-hls-control";
-import artplayerPluginAmbilight from "artplayer-plugin-ambilight";
 import { cn, formatSecondsToMMSS } from "@/lib/utils";
 import { buildStreamProxyUrl } from "@/lib/local-proxy";
 import { useWatchProgressTracker } from "@/hooks/use-watch-progress";
-import { isTvMode } from "@/lib/tv";
 import Image from "next/image";
-
-/** Device can afford the ambilight canvas effect (it redraws ~10x/s). */
-const canAffordAmbilight = () =>
-  typeof navigator !== "undefined" &&
-  !isTvMode() &&
-  (navigator.hardwareConcurrency ?? 4) > 4 &&
-  !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 /** hls.js tuning: steady buffering without hoarding memory on TVs/phones. */
 const HLS_CONFIG: Partial<Hls["config"]> = {
@@ -35,12 +26,13 @@ const HLS_CONFIG: Partial<Hls["config"]> = {
   lowLatencyMode: false,
   backBufferLength: 30,
   maxBufferLength: 30,
-  maxMaxBufferLength: 60,
+  maxMaxBufferLength: 90,
+  // Start on a sensible rendition instead of probing up from the lowest.
+  abrEwmaDefaultEstimate: 2_000_000,
   maxBufferSize: 60 * 1000 * 1000,
   capLevelToPlayerSize: true,
   startFragPrefetch: true,
   fragLoadingMaxRetry: 4,
-  manifestLoadingMaxRetry: 3,
   levelLoadingMaxRetry: 3,
 };
 
@@ -326,22 +318,33 @@ function KitsunePlayer({
               hlsInstanceRef.current.destroy();
             }
             const hls = new Hls(HLS_CONFIG);
+            let mediaRecoveries = 0;
+            let networkRecoveries = 0;
             hls.loadSource(url);
             hls.attachMedia(videoElement);
-            // Try to recover once per error type before giving up on the
-            // provider; most fatal errors are transient network/decoder hiccups.
-            let recoveredNetwork = false;
-            let recoveredMedia = false;
-            hls.on(Hls.Events.ERROR, (event, data) => {
+            hls.on(Hls.Events.ERROR, (_event, data) => {
               if (!data.fatal) return;
-              if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !recoveredNetwork) {
-                recoveredNetwork = true;
-                hls.startLoad();
+              // Try to recover in place before giving up on this provider, so a
+              // transient hiccup doesn't switch servers mid-episode.
+              if (
+                data.type === Hls.ErrorTypes.MEDIA_ERROR &&
+                mediaRecoveries < 2
+              ) {
+                mediaRecoveries++;
+                hls.recoverMediaError();
                 return;
               }
-              if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredMedia) {
-                recoveredMedia = true;
-                hls.recoverMediaError();
+              const isManifestFailure =
+                data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR ||
+                data.details === Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT ||
+                data.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR;
+              if (
+                data.type === Hls.ErrorTypes.NETWORK_ERROR &&
+                !isManifestFailure &&
+                networkRecoveries < 1
+              ) {
+                networkRecoveries++;
+                hls.startLoad();
                 return;
               }
               console.error("Fatal HLS error encountered:", data);
@@ -386,17 +389,6 @@ function KitsunePlayer({
             auto: "Auto",
           },
         }),
-        ...(canAffordAmbilight()
-          ? [
-              artplayerPluginAmbilight({
-                blur: "30",
-                opacity: 0.8,
-                frequency: 10,
-                duration: 0.3,
-                zIndex: -1,
-              }),
-            ]
-          : []),
       ],
       settings: [
         // Configure settings panel items

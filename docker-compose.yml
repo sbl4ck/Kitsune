@@ -1,15 +1,34 @@
 services:
   kitsune:
     build:
-      context: .
+      # Always build from the latest commit of the branch on GitHub, fetched over
+      # SSH. Override the branch with KITSUNE_BRANCH in .env if needed.
+      # To build your local checkout instead, set `context: .`
+      context: git@github.com:sbl4ck/Kitsune.git#${KITSUNE_BRANCH:-claude/elegant-hypatia-oat4p5}
       dockerfile: Dockerfile
+      # How BuildKit authenticates to GitHub when cloning:
+      #   - unset: use your SSH agent (run `ssh-add` first; see README)
+      #   - KITSUNE_SSH=default=/path/to/key: use a key file (no passphrase).
+      #     Needed under Dockge, which runs compose inside its own container
+      #     with no SSH agent; the path is inside the Dockge container.
+      ssh:
+        - ${KITSUNE_SSH:-default}
+      args:
+        NEXT_PUBLIC_POCKETBASE_URL: ${NEXT_PUBLIC_POCKETBASE_URL:-http://localhost:8090}
+        NEXT_PUBLIC_LOCAL_PROXY_URL: ${NEXT_PUBLIC_LOCAL_PROXY_URL:-}
+        NEXT_PUBLIC_COMPANION_RELEASE_URL: ${NEXT_PUBLIC_COMPANION_RELEASE_URL:-}
+        DOMAIN_URL: ${DOMAIN_URL:-}
+    # Rebuild on every `docker compose up` instead of reusing a stale image.
+    # BuildKit re-resolves the branch each time and reuses cached layers when
+    # nothing changed, so unchanged rebuilds are quick.
+    pull_policy: build
     image: kitsune:latest
     container_name: kitsune
     restart: unless-stopped
     ports:
       - "3000:3000"
     environment:
-      - NEXT_PUBLIC_POCKETBASE_URL=http://localhost:8090
+      - NEXT_PUBLIC_POCKETBASE_URL=${NEXT_PUBLIC_POCKETBASE_URL:-http://localhost:8090}
       - REDIS_URL=redis://redis:6379
     depends_on:
       - redis

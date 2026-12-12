@@ -1,6 +1,6 @@
 import { forgetMedia, getMedia } from "./anilist.js";
 import { mapAnimeIds } from "./mapper.js";
-import { buildEpisodesWithCache, buildFilteredEpisodesWithCache } from "./episode-strategy.js";
+import { buildEpisodesWithCache, buildFilteredEpisodesWithCache, hasTimedOutProviders } from "./episode-strategy.js";
 import { get, set, getAsync, setAsync, needsRefresh, delAsync, delByPrefixAsync } from "./smartcache.js";
 
 const ANIZIP = "https://api.ani.zip/mappings";
@@ -11,6 +11,9 @@ const NORMAL_PROBE_INTERVAL = 30 * MIN;
 const AIRING_PROBE_INTERVAL = 5 * MIN;
 const AIRING_EARLY_WINDOW = 10 * MIN;
 const AIRING_FAST_WINDOW = 6 * HOUR;
+// A response missing providers that timed out is kept only briefly; by then those
+// providers have usually finished in the background and cached their own results.
+const PARTIAL_TTL = 2 * MIN;
 
 const refreshing = new Set();
 const episodesInflight = new Map();
@@ -86,11 +89,17 @@ function buildActiveProvidersMap(providerResult) {
   return providers;
 }
 
-async function buildResponse(anilistId, media, anizip, forceRefresh = false) {
+function responseTtl(result) {
+  return hasTimedOutProviders(result)
+    ? [PARTIAL_TTL, PARTIAL_TTL]
+    : [FULL_TTL, NORMAL_PROBE_INTERVAL];
+}
+
+async function buildResponse(anilistId, media, anizip, forceRefresh = false, options = {}) {
   if (forceRefresh) await clearProviderCache(anilistId, media);
 
   const [providerResult, mappingResult] = await Promise.all([
-    buildEpisodesWithCache(anilistId, media, anizip),
+    buildEpisodesWithCache(anilistId, media, anizip, options),
     mapAnimeIds(anilistId).catch(() => null),
   ]);
 
@@ -172,7 +181,8 @@ function scheduleRefresh(anilistId, entry, env) {
       return;
     }
 
-    const result = await buildResponse(anilistId, media, anizip, true);
+    // Nobody is waiting on a background refresh, so let every provider finish.
+    const result = await buildResponse(anilistId, media, anizip, true, { timeoutMs: 0 });
     const latestEpisode = latestEpisodeFromResponse(result);
     await setAsync(`episodes:match3:${anilistId}`, result, FULL_TTL, NORMAL_PROBE_INTERVAL);
     writeSyncState(anilistId, {
@@ -214,7 +224,7 @@ export async function getEpisodesResponse(anilistId, env) {
   const promise = (async () => {
     const [media, anizip] = await resolveShared(anilistId);
     const result = await buildResponse(anilistId, media, anizip);
-    await setAsync(cacheKey, result, FULL_TTL, NORMAL_PROBE_INTERVAL);
+    await setAsync(cacheKey, result, ...responseTtl(result));
     writeSyncState(anilistId, {
       lastProbeAt: Date.now(),
       lastSyncAt: Date.now(),

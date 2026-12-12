@@ -13,7 +13,10 @@ import {
 
 const ANILIST_ENDPOINT = "https://graphql.anilist.co";
 
-const MAX_MEM_ENTRIES = 150;
+const MAX_MEM_ENTRIES = 600;
+// Entries past their TTL are still served (and refreshed in the background) for
+// this long, so a popular page never waits on AniList after its first load.
+const STALE_WINDOW_MS = 6 * 60 * 60 * 1000;
 const cache = new Map<string, { data: any; expiresAt: number }>();
 const inflight = new Map<string, Promise<any>>();
 
@@ -27,6 +30,19 @@ function setMemCache(key: string, data: any, expiresAt: number) {
     if (oldest !== undefined) cache.delete(oldest);
   }
   cache.set(key, { data, expiresAt });
+}
+
+function getMemCache(key: string) {
+  const hit = cache.get(key);
+  if (!hit) return null;
+  if (hit.expiresAt + STALE_WINDOW_MS < Date.now()) {
+    cache.delete(key);
+    return null;
+  }
+  // Refresh recency so hot entries survive eviction (LRU).
+  cache.delete(key);
+  cache.set(key, hit);
+  return hit;
 }
 
 export const CACHE_HEADERS = {
@@ -104,7 +120,17 @@ export async function anilistQuery<T = any>(
     return Boolean(d.Page || d.Media);
   };
 
-  // 1. Primary cache: Redis (when REDIS_URL is configured and reachable)
+  // 1. In-process memory: no network round trip at all.
+  const hit = getMemCache(rawKey);
+  if (hit && isValidPayload(hit.data)) {
+    if (hit.expiresAt <= now && !inflight.has(rawKey)) {
+      // Stale: answer now, refresh in the background.
+      void runQuery().catch(() => {});
+    }
+    return hit.data as T;
+  }
+
+  // 2. Shared cache: Redis (when REDIS_URL is configured and reachable)
   const redisRaw = await redisGet(redisKey);
   if (redisRaw) {
     try {
@@ -114,58 +140,64 @@ export async function anilistQuery<T = any>(
         return parsed as T;
       }
     } catch {
-      // Fall through to in-memory / network on malformed payload
+      // Fall through to network on malformed payload
     }
   }
 
-  // 2. Fallback cache: In-memory Map
-  const hit = cache.get(rawKey);
-  if (hit && hit.expiresAt > now && isValidPayload(hit.data)) {
-    return hit.data as T;
-  }
+  return runQuery();
 
-  if (inflight.has(rawKey)) {
-    return inflight.get(rawKey) as Promise<T>;
-  }
+  function runQuery(): Promise<T> {
+    const existing = inflight.get(rawKey);
+    if (existing) return existing as Promise<T>;
 
-  const reqPromise = (async (): Promise<T> => {
-    const res = await fetch(ANILIST_ENDPOINT, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify({ query, variables }),
-      cache: "no-store",
+    const reqPromise = (async (): Promise<T> => {
+      const stale = cache.get(rawKey);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10_000);
+      let res: Response;
+      try {
+        res = await fetch(ANILIST_ENDPOINT, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({ query, variables }),
+          signal: controller.signal,
+        });
+      } catch (err) {
+        if (stale && isValidPayload(stale.data)) return stale.data as T;
+        throw err;
+      } finally {
+        clearTimeout(timer);
+      }
+
+      if (res.status === 404) {
+        return null as T;
+      }
+
+      if (!res.ok) {
+        if (stale && isValidPayload(stale.data)) return stale.data as T;
+        throw new Error(`AniList API HTTP ${res.status}`);
+      }
+
+      const json = await res.json();
+      if (json.errors?.length && !isValidPayload(json.data)) {
+        if (stale && isValidPayload(stale.data)) return stale.data as T;
+        throw new Error(json.errors[0]?.message || "AniList GraphQL error");
+      }
+
+      if (isValidPayload(json.data)) {
+        setMemCache(rawKey, json.data, Date.now() + ttlMs);
+        void redisSet(redisKey, JSON.stringify(json.data), ttlMs);
+      }
+      return json.data as T;
+    })().finally(() => {
+      inflight.delete(rawKey);
     });
 
-    if (res.status === 404) {
-      return null as T;
-    }
-
-    if (!res.ok) {
-      if (hit && isValidPayload(hit.data)) return hit.data as T;
-      throw new Error(`AniList API HTTP ${res.status}`);
-    }
-
-    const json = await res.json();
-    if (json.errors?.length && !isValidPayload(json.data)) {
-      if (hit && isValidPayload(hit.data)) return hit.data as T;
-      throw new Error(json.errors[0]?.message || "AniList GraphQL error");
-    }
-
-    if (isValidPayload(json.data)) {
-      setMemCache(rawKey, json.data, Date.now() + ttlMs);
-      void redisSet(redisKey, JSON.stringify(json.data), ttlMs);
-    }
-    return json.data as T;
-  })();
-
-  inflight.set(rawKey, reqPromise);
-  try {
-    return await reqPromise;
-  } finally {
-    inflight.delete(rawKey);
+    inflight.set(rawKey, reqPromise);
+    return reqPromise;
   }
 }
 
@@ -287,6 +319,30 @@ export async function fetchMediaPage(options: {
     results: media,
   };
 }
+
+// Shared list queries: used by both the /api routes and server-side prefetching,
+// so the two always produce identical payloads.
+export const fetchTrending = (page = 1, perPage = 20) =>
+  fetchMediaPage({ page, perPage, sort: ["TRENDING_DESC", "POPULARITY_DESC"] });
+
+export const fetchPopular = (page = 1, perPage = 20) =>
+  fetchMediaPage({ page, perPage, sort: ["POPULARITY_DESC"] });
+
+export const fetchRecent = (page = 1, perPage = 20) =>
+  fetchMediaPage({
+    page,
+    perPage,
+    status: "RELEASING",
+    sort: ["UPDATED_AT_DESC", "POPULARITY_DESC"],
+  });
+
+export const fetchUpcoming = (page = 1, perPage = 20) =>
+  fetchMediaPage({
+    page,
+    perPage,
+    status: "NOT_YET_RELEASED",
+    sort: ["POPULARITY_DESC"],
+  });
 
 export async function fetchSpotlight(): Promise<{ results: MediaList[] }> {
   const pageData = await fetchMediaPage({
