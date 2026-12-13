@@ -76,6 +76,7 @@ const NavBar = () => {
 
   return (
     <div
+      data-tv-navbar=""
       className={cn([
         "fixed top-0 left-0 right-0 h-fit w-full z-[100] transition-[background-color,border-color,box-shadow] duration-300",
         "backdrop-blur-xl backdrop-saturate-150 border-b",
@@ -89,7 +90,7 @@ const NavBar = () => {
           href={ROUTES.HOME}
           className="flex items-center gap-1 cursor-pointer"
         >
-          <Image src="/icon.png" alt="logo" width={70} height={70} />
+          <Image src="/icon.png" alt="logo" width={70} height={70} className="tv-navbar-logo" />
           <h1
             className={cn([
               nightTokyo.className,

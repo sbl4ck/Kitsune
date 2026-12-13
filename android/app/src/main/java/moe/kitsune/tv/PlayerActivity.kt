@@ -336,11 +336,24 @@ class PlayerActivity : ComponentActivity() {
                 KeyEvent.KEYCODE_MEDIA_REWIND -> { p.seekBack(); return true }
                 KeyEvent.KEYCODE_MEDIA_NEXT -> if (hasNext) { close("next"); return true }
             }
-            // Quick seek with left/right while the controller is hidden.
+            // Controller hidden: the remote drives playback directly.
             if (!focusOnOverlay && !playerView.isControllerFullyVisible) {
                 when (event.keyCode) {
-                    KeyEvent.KEYCODE_DPAD_LEFT -> { p.seekBack(); playerView.showController(); return true }
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> { p.seekForward(); playerView.showController(); return true }
+                    // Hold to seek faster: 10s steps, then 30s, then 60s.
+                    KeyEvent.KEYCODE_DPAD_LEFT -> { seekBy(p, -seekStep(event)); return true }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> { seekBy(p, seekStep(event)); return true }
+                    // OK pauses / resumes, like every TV player.
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                        if (event.repeatCount == 0) {
+                            if (p.isPlaying) p.pause() else p.play()
+                            playerView.showController()
+                        }
+                        return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        playerView.showController()
+                        return true
+                    }
                 }
             }
         }
@@ -349,6 +362,19 @@ class PlayerActivity : ComponentActivity() {
             return super.dispatchKeyEvent(event)
         }
         return playerView.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
+    }
+
+    private fun seekStep(event: KeyEvent): Long = when {
+        event.repeatCount >= 20 -> 60_000L
+        event.repeatCount >= 6 -> 30_000L
+        else -> SEEK_STEP_MS
+    }
+
+    private fun seekBy(p: Player, deltaMs: Long) {
+        val dur = p.duration.takeIf { it != C.TIME_UNSET && it > 0 }
+        val target = (p.currentPosition + deltaMs).coerceAtLeast(0)
+        p.seekTo(if (dur != null) target.coerceAtMost(dur - 1_000) else target)
+        playerView.showController() // the time bar shows where we landed
     }
 
     private fun emit(type: String, posMs: Long, durMs: Long, reason: String?) {

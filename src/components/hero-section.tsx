@@ -41,7 +41,7 @@ const HeroSection = (props: IHeroSectionProps) => {
           ))}
         </CarouselContent>
       </Carousel>
-      <div className="absolute hidden md:flex items-center gap-5 right-10 3xl:bottom-10 bottom-24 z-50 isolate">
+      <div data-tv-hide="" className="absolute hidden md:flex items-center gap-5 right-10 3xl:bottom-10 bottom-24 z-50 isolate">
         <Button
           onClick={() => {
             api?.scrollPrev();
@@ -129,6 +129,7 @@ const HeroCarouselItem = ({
             <div className="flex items-center gap-5 !mt-6">
               <ButtonLink
                 href={`${ROUTES.ANIME_DETAILS}/${anime.id}`}
+                data-tv-autofocus={isFirst ? "" : undefined}
                 className="h-10 text-md bg-[#e9376b] text-white hover:bg-[#e9376b]"
               >
                 Learn More

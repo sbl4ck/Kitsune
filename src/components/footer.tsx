@@ -6,7 +6,8 @@ const Footer = () => {
   return (
     <footer className="w-full bg-base-300 shadow-xl p-5 flex flex-col items-center space-y-5">
       <Image src="/icon.png" alt="logo" width="100" height="100" suppressHydrationWarning />
-      <div className="flex space-x-5 items-center">
+      {/* External sites: not reachable from the TV app (would leave Kitsune). */}
+      <div className="flex space-x-5 items-center" data-tv-skip="">
         <a href="https://github.com/Dovakiin0/Kitsune" target="_blank">
             <GitHubLogoIcon suppressHydrationWarning width="25" height="25" />
         </a>

@@ -7,6 +7,7 @@ import Footer from "@/components/footer";
 import Script from "next/script";
 import QueryProvider from "@/providers/query-provider";
 import TvMode from "@/components/tv/tv-mode";
+import { Suspense } from "react";
 
 import { ThemeProvider } from "@/components/theme-provider";
 
@@ -23,6 +24,28 @@ const geistSans = localFont({
 //   variable: "--font-geist-mono",
 //   weight: "100 900",
 // });
+
+/**
+ * Runs before first paint. In the Kitsune TV app it switches the page to TV
+ * mode right away and lays it out at 1280px wide: TV WebViews report a
+ * 960px-wide screen, which would otherwise get the tablet layout (hamburger
+ * menu, oversized cards). The WebView scales the 1280px page to fit the TV.
+ */
+const TV_BOOT_SCRIPT = `(function(){try{
+var ua=navigator.userAgent||"";
+var app=/KitsuneTV/i.test(ua);
+var q=new URLSearchParams(location.search).get("tv");
+var tv=app||q==="1"||(q!=="0"&&localStorage.getItem("kitsune_tv_mode")==="1");
+if(!tv)return;
+document.documentElement.classList.add("tv-mode");
+if(!app)return;
+var c="width=1280, user-scalable=no";
+var apply=function(){var ms=document.querySelectorAll('meta[name="viewport"]');
+if(!ms.length){var n=document.createElement("meta");n.name="viewport";n.content=c;document.head.appendChild(n);return;}
+for(var i=0;i<ms.length;i++)if(ms[i].getAttribute("content")!==c)ms[i].setAttribute("content",c);};
+apply();
+new MutationObserver(apply).observe(document.head,{childList:true,subtree:true,attributes:true,attributeFilter:["content"]});
+}catch(e){}})();`;
 
 const APP_NAME = "Kitsune";
 const APP_DEFAULT_TITLE = "Kitsune | Anime Streaming";
@@ -62,6 +85,7 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: TV_BOOT_SCRIPT }} />
         <Script
           src="https://www.googletagmanager.com/gtag/js?id=G-X9RZ58XPH1"
           strategy="lazyOnload"
@@ -89,7 +113,9 @@ export default function RootLayout({
           disableTransitionOnChange
         >
           <QueryProvider>
-            <TvMode />
+            <Suspense fallback={null}>
+              <TvMode />
+            </Suspense>
             <NavBar />
             {children}
             <Footer />

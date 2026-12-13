@@ -40,6 +40,7 @@ const WatchButton = () => {
       }
       className="max-w-fit text-base"
       LeftIcon={CirclePlay}
+      data-tv-autofocus=""
     >
       {label}
     </ButtonLink>

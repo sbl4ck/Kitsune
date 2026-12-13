@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -103,6 +104,13 @@ class MainActivity : ComponentActivity() {
     private fun configureWebView() {
         webView.setBackgroundColor(Color.parseColor("#121212"))
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        // The page draws its own focus rings; Android's grey overlay over the
+        // whole WebView only gets in the way.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            webView.defaultFocusHighlightEnabled = false
+        }
+        webView.isFocusable = true
+        webView.isFocusableInTouchMode = true
         webView.isVerticalScrollBarEnabled = false
         webView.isHorizontalScrollBarEnabled = false
 
@@ -112,8 +120,12 @@ class MainActivity : ComponentActivity() {
             mediaPlaybackRequiresUserGesture = false
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             cacheMode = WebSettings.LOAD_DEFAULT
+            // The page asks for a 1280px-wide layout in the TV app; these make
+            // the WebView honour it and scale it to the screen.
             loadWithOverviewMode = true
             useWideViewPort = true
+            // Keep the layout stable if the system font size was changed.
+            textZoom = 100
             setSupportZoom(false)
             builtInZoomControls = false
             displayZoomControls = false
@@ -256,6 +268,16 @@ class MainActivity : ComponentActivity() {
         when {
             customView != null -> exitFullscreen()
             errorPanel.visibility == View.VISIBLE -> finish()
+            // Let the page use Back first: close a dialog/menu, stop typing.
+            pageReady -> webView.evaluateJavascript(
+                "(function(){try{return !!(window.__kitsuneTvBack&&window.__kitsuneTvBack());}catch(e){return false;}})()",
+            ) { handled -> if (handled != "true") navigateBack() }
+            else -> navigateBack()
+        }
+    }
+
+    private fun navigateBack() {
+        when {
             webView.canGoBack() -> webView.goBack()
             SystemClock.elapsedRealtime() - lastBackPress < 2000 -> finish()
             else -> {
@@ -269,6 +291,15 @@ class MainActivity : ComponentActivity() {
         when (keyCode) {
             KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS -> {
                 openSettings()
+                return true
+            }
+            // Seek keys for in-page players (web ArtPlayer).
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                val delta = if (keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) 10 else -10
+                webView.evaluateJavascript(
+                    "(function(){var v=document.querySelector('video');if(v)v.currentTime=Math.max(0,v.currentTime+($delta));})();",
+                    null,
+                )
                 return true
             }
             // Media keys for in-page players (web ArtPlayer / fallback iframe).

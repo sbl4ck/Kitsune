@@ -63,7 +63,16 @@ const SearchBar = ({
   };
 
   return (
-    <div ref={containerRef} className={cn(["relative w-full min-h-fit", className])}>
+    <div
+      ref={containerRef}
+      className={cn(["relative w-full min-h-fit", className])}
+      // Close the suggestions when focus moves elsewhere (TV remotes and
+      // keyboards never trigger the click-outside handler).
+      onBlur={(e) => {
+        const next = e.relatedTarget as Node | null;
+        if (next && !containerRef.current?.contains(next)) setIsFocused(false);
+      }}
+    >
       <SearchIcon suppressHydrationWarning className="absolute inset-y-0 left-2 m-auto h-4 w-4" />
       <Input
         className="w-full h-10 pl-8 text-white border-white"

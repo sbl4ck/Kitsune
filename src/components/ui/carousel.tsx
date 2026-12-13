@@ -30,6 +30,10 @@ type CarouselContextProps = {
   canScrollNext: boolean
 } & CarouselProps
 
+const isTvDocument = () =>
+  typeof document !== "undefined" &&
+  document.documentElement.classList.contains("tv-mode")
+
 const CarouselContext = React.createContext<CarouselContextProps | null>(null)
 
 function useCarousel() {
@@ -87,6 +91,9 @@ const Carousel = React.forwardRef<
 
     const handleKeyDown = React.useCallback(
       (event: React.KeyboardEvent<HTMLDivElement>) => {
+        // TV remotes: arrows move focus between slides instead (the slide that
+        // gains focus is scrolled into view by handleFocus below).
+        if (isTvDocument()) return
         if (event.key === "ArrowLeft") {
           event.preventDefault()
           scrollPrev()
@@ -96,6 +103,40 @@ const Carousel = React.forwardRef<
         }
       },
       [scrollPrev, scrollNext]
+    )
+
+    // Keep the focused slide visible (D-pad / keyboard navigation): scroll as
+    // little as possible, so moving right past the last visible card advances
+    // the row by one card.
+    const handleFocus = React.useCallback(
+      (event: React.FocusEvent<HTMLDivElement>) => {
+        if (!api) return
+        const slides = api.slideNodes()
+        const index = slides.findIndex((node) =>
+          node.contains(event.target as Node)
+        )
+        if (index < 0) return
+        const root = api.rootNode().getBoundingClientRect()
+        const slide = slides[index].getBoundingClientRect()
+        const horizontal = api.internalEngine().options.axis !== "y"
+        const before = horizontal ? slide.left < root.left - 1 : slide.top < root.top - 1
+        const after = horizontal
+          ? slide.right > root.right + 1
+          : slide.bottom > root.bottom + 1
+        if (!before && !after) return
+        const slideSize = horizontal ? slide.width : slide.height
+        const rootSize = horizontal ? root.width : root.height
+        const perView = Math.max(1, Math.floor(rootSize / Math.max(1, slideSize)))
+        const target = before ? index : Math.max(0, index - perView + 1)
+        const snaps = api.scrollSnapList().length
+        // Embla groups slides into snaps when several fit; map slide -> snap.
+        const snap =
+          snaps === slides.length
+            ? target
+            : Math.min(snaps - 1, Math.floor((target / slides.length) * snaps))
+        api.scrollTo(snap)
+      },
+      [api]
     )
 
     React.useEffect(() => {
@@ -137,6 +178,7 @@ const Carousel = React.forwardRef<
         <div
           ref={ref}
           onKeyDownCapture={handleKeyDown}
+          onFocusCapture={handleFocus}
           className={cn("relative", className)}
           role="region"
           aria-roledescription="carousel"
@@ -157,7 +199,7 @@ const CarouselContent = React.forwardRef<
   const { carouselRef, orientation } = useCarousel()
 
   return (
-    <div ref={carouselRef} className="overflow-hidden">
+    <div ref={carouselRef} className="overflow-hidden" data-carousel-viewport="">
       <div
         ref={ref}
         className={cn(

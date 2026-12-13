@@ -27,7 +27,7 @@ const AnimeCarousel = (props: Props) => {
     <div className={cn(["flex flex-col gap-5", props.className])}>
       <div className="w-full flex items-center justify-between">
         <h5 className="text-2xl font-bold">{props.title}</h5>
-        <div className="flex items-center gap-5">
+        <div data-tv-hide="" className="flex items-center gap-5">
           <Button
             onClick={() => {
               api?.scrollPrev();
@@ -44,7 +44,7 @@ const AnimeCarousel = (props: Props) => {
           </Button>
         </div>
       </div>
-      <Carousel className="w-full" setApi={setApi} opts={{}}>
+      <Carousel className="w-full tv-row-pad" setApi={setApi} opts={{}}>
         <CarouselContent className="w-full">
           {props.anime?.map((ani, idx) => (
             // Plain wrapper keeps the original slide sizing (cards size to content).

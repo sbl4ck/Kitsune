@@ -152,12 +152,6 @@ export default function NativePlayerLauncher({
     launch(tracker.resumeAt ?? 0);
   }, [autoStart, tracker.ready, tracker.resumeAt, launch]);
 
-  // Land focus on the main action when the page opens.
-  useEffect(() => {
-    const t = window.setTimeout(() => playButtonRef.current?.focus(), 400);
-    return () => window.clearTimeout(t);
-  }, [episodeId]);
-
   const resumeAt = tracker.resumeAt;
   const watched = tracker.progress?.completed;
 
@@ -178,6 +172,8 @@ export default function NativePlayerLauncher({
         <div className="flex flex-wrap gap-4">
           <button
             ref={playButtonRef}
+            // TV mode focuses this as soon as it's enabled (spatial-navigation).
+            data-tv-autofocus=""
             disabled={!tracker.ready}
             onClick={() => launch(resumeAt ?? 0)}
             className="inline-flex items-center gap-2 rounded-lg bg-[#e9376b] px-6 py-3 text-lg font-bold text-white disabled:opacity-60"

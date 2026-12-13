@@ -146,6 +146,14 @@ The `android/` folder contains **Kitsune TV**, a native Android TV app (minimum 
 - **Native playback**: episodes play in Media3/ExoPlayer with hardware decoding. It handles HLS and MP4 streams, subtitles (VTT/SRT/ASS), skipping or auto-skipping intros and outros, ±10 s seeking with left/right, and a **Next episode** button.
 - **Synced progress**: the native player reports its position back to the web app, which saves it to PocketBase. Resume points carry over between TV, desktop and mobile.
 
+### Remote controls
+
+- **Arrows** move between items row by row. Rows scroll to follow focus, and Back returns focus to the item you opened.
+- **OK** opens the focused item. On a text field, OK opens the keyboard and Back closes it.
+- **Back** closes menus and dialogs first, then goes back a page. Press it twice on the home page to exit.
+- **Menu (☰)** changes the server address.
+- **In the player:** OK pauses or resumes, and Left/Right seek 10 s. Hold them to seek faster (30 s, then 60 s steps). Up/Down show the controls.
+
 ### Get the APK
 
 - **From your Kitsune server** (easiest on Fire TV): the Docker image ships the APK. Open `http://<server-ip>:3000/tv` for a download page, or type `http://<server-ip>:3000/apk` into the **Downloader** app to download and install it directly. To serve a newer APK without rebuilding the image, uncomment the `tv-apk` volume in `docker-compose.yml` and put the `.apk` in `./tv-apk`. The newest APK in that folder or the image wins. The bundled copy lives in `tv/` in this repo.
