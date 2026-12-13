@@ -496,10 +496,30 @@ export function installSpatialNavigation(): () => void {
     });
   };
 
+  // Arrow keys belong to spatial navigation, not to components' own key
+  // handling: dropdown triggers open on Up/Down (moving past a filter
+  // re-opened it every time) and button groups such as the genre filter move
+  // through their items on every arrow, so the D-pad could never leave them.
+  // This runs in the capture phase, before those handlers. Open lists and
+  // menus keep their own arrow handling.
+  const onKeyDownCapture = (e: KeyboardEvent) => {
+    if (!KEY_TO_DIR[e.key] || e.altKey || e.ctrlKey || e.metaKey) return;
+    const active = document.activeElement as HTMLElement | null;
+    if (!active || active === document.body) return;
+    if (active.closest("[role=listbox],[role=menu],[role=slider],.art-video-player,[data-tv-native-keys]")) {
+      return;
+    }
+    if (active instanceof HTMLSelectElement) return;
+    e.stopPropagation();
+    onKeyDown(e);
+  };
+
+  window.addEventListener("keydown", onKeyDownCapture, true);
   window.addEventListener("keydown", onKeyDown);
   document.addEventListener("focusin", onFocusIn);
   document.addEventListener("focusout", onFocusOut);
   return () => {
+    window.removeEventListener("keydown", onKeyDownCapture, true);
     window.removeEventListener("keydown", onKeyDown);
     document.removeEventListener("focusin", onFocusIn);
     document.removeEventListener("focusout", onFocusOut);
