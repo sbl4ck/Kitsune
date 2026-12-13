@@ -199,33 +199,17 @@ docker compose up -d --build
 Access the app at `http://localhost:3000`.
 
 The compose file builds from the latest commit of a branch on GitHub
-(`git@github.com:sbl4ck/Kitsune.git`, branch from `KITSUNE_BRANCH`), not from
-your local checkout, and rebuilds on every `docker compose up`. BuildKit clones
-the repo over SSH using your SSH agent, so load your GitHub key first:
-
-```bash
-eval "$(ssh-agent -s)"
-ssh-add ~/.ssh/id_ed25519   # the key you use for GitHub
-ssh -T git@github.com       # should greet you by username
-
-docker compose up -d        # fetches the branch and rebuilds
-```
+(`https://github.com/sbl4ck/Kitsune.git`, branch from `KITSUNE_BRANCH`), not
+from your local checkout, and rebuilds on every `docker compose up`. The repo
+is public, so the clone needs no SSH key or token, and this works the same
+under Dockge or Portainer.
 
 Set these in a `.env` file next to `docker-compose.yml` (they are baked into
 the browser bundle at build time):
 
 ```bash
 KITSUNE_BRANCH=claude/focused-albattani-rikkml
-NEXT_PUBLIC_POCKETBASE_URL=https://your-pocketbase.example.com
-```
-
-**Dockge / Portainer:** these run compose inside their own container, where
-there is no SSH agent. Mount a passphrase-less GitHub key into that container
-(for Dockge, add `- /home/you/.ssh/id_ed25519:/root/.ssh/kitsune_github:ro` to
-the Dockge service's `volumes`) and set in the stack's `.env`:
-
-```bash
-KITSUNE_SSH=default=/root/.ssh/kitsune_github
+NEXT_PUBLIC_POCKETBASE_URL=http://<server-ip>:8090
 ```
 
 To build your local checkout instead, change `build.context` to `.`.

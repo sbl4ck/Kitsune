@@ -1,18 +1,12 @@
 services:
   kitsune:
     build:
-      # Always build from the latest commit of the branch on GitHub, fetched over
-      # SSH. Override the branch with KITSUNE_BRANCH in .env if needed.
+      # Always build from the latest commit of the branch on GitHub, cloned over
+      # HTTPS (the repo is public, so no SSH key or token is needed).
+      # Override the branch with KITSUNE_BRANCH in .env if needed.
       # To build your local checkout instead, set `context: .`
-      context: git@github.com:sbl4ck/Kitsune.git#${KITSUNE_BRANCH:-claude/focused-albattani-rikkml}
+      context: https://github.com/sbl4ck/Kitsune.git#${KITSUNE_BRANCH:-claude/focused-albattani-rikkml}
       dockerfile: Dockerfile
-      # How BuildKit authenticates to GitHub when cloning:
-      #   - unset: use your SSH agent (run `ssh-add` first; see README)
-      #   - KITSUNE_SSH=default=/path/to/key: use a key file (no passphrase).
-      #     Needed under Dockge, which runs compose inside its own container
-      #     with no SSH agent; the path is inside the Dockge container.
-      ssh:
-        - ${KITSUNE_SSH:-default}
       args:
         NEXT_PUBLIC_POCKETBASE_URL: ${NEXT_PUBLIC_POCKETBASE_URL:-http://localhost:8090}
         NEXT_PUBLIC_LOCAL_PROXY_URL: ${NEXT_PUBLIC_LOCAL_PROXY_URL:-}
