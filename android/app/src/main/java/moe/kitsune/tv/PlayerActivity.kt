@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.TextView
@@ -44,6 +45,7 @@ class PlayerActivity : ComponentActivity() {
         private const val PROGRESS_INTERVAL_MS = 10_000L
         private const val TICK_MS = 500L
         private const val SEEK_STEP_MS = 10_000L
+        private const val CONTROLLER_TIMEOUT_MS = 2_500
     }
 
     private data class Range(val start: Long, val end: Long)
@@ -112,6 +114,11 @@ class PlayerActivity : ComponentActivity() {
             PlayerView.ControllerVisibilityListener { visibility -> titleBar.visibility = visibility },
         )
         playerView.keepScreenOn = true
+        // Controls get out of the way quickly, and don't pop up (and stay up)
+        // on their own when playback starts, buffers or pauses.
+        playerView.controllerShowTimeoutMs = CONTROLLER_TIMEOUT_MS
+        playerView.controllerAutoShow = false
+        applyOverscanSafeArea()
 
         skipButton.setOnClickListener { skipCurrentSegment() }
         nextButton.setOnClickListener { close("next") }
@@ -345,8 +352,13 @@ class PlayerActivity : ComponentActivity() {
                     // OK pauses / resumes, like every TV player.
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                         if (event.repeatCount == 0) {
-                            if (p.isPlaying) p.pause() else p.play()
-                            playerView.showController()
+                            if (p.isPlaying) {
+                                p.pause()
+                                playerView.showController()
+                            } else {
+                                p.play()
+                                playerView.hideController()
+                            }
                         }
                         return true
                     }
@@ -362,6 +374,25 @@ class PlayerActivity : ComponentActivity() {
             return super.dispatchKeyEvent(event)
         }
         return playerView.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
+    }
+
+    /**
+     * TVs often crop the edges of the picture (overscan). Keep the time bar,
+     * time labels and buttons inside the safe area Android TV recommends
+     * (about 5% from each edge); the video itself stays full screen.
+     */
+    private fun applyOverscanSafeArea() {
+        val density = resources.displayMetrics.density
+        val horizontal = (48 * density).toInt()
+        val vertical = (27 * density).toInt()
+        for (id in intArrayOf(androidx.media3.ui.R.id.exo_bottom_bar, androidx.media3.ui.R.id.exo_progress)) {
+            val view = playerView.findViewById<View>(id) ?: continue
+            val lp = view.layoutParams as? ViewGroup.MarginLayoutParams ?: continue
+            lp.leftMargin = horizontal
+            lp.rightMargin = horizontal
+            lp.bottomMargin += vertical
+            view.layoutParams = lp
+        }
     }
 
     private fun seekStep(event: KeyEvent): Long = when {
