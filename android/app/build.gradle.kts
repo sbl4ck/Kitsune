@@ -20,8 +20,8 @@ val releaseStoreFile = signingValue("storeFile", "KITSUNE_KEYSTORE_FILE")
 val hasReleaseSigning = releaseStoreFile != null && file(releaseStoreFile).exists()
 
 val kitsuneUrl: String = (project.findProperty("kitsuneUrl") as String?)?.trim().orEmpty()
-val appVersionName: String = (project.findProperty("versionName") as String?) ?: "1.1.1"
-val appVersionCode: Int = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 4
+val appVersionName: String = (project.findProperty("versionName") as String?) ?: "1.2.0"
+val appVersionCode: Int = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 5
 
 android {
     namespace = "moe.kitsune.tv"

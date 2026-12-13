@@ -26,6 +26,10 @@ services:
       - REDIS_URL=redis://redis:6379
       # Extra folder searched for a newer Kitsune TV APK (see volumes below).
       - KITSUNE_APK_DIR=/app/tv-apk
+      # Also offer the newest APK committed to this branch on GitHub (checked
+      # every 5 minutes), so the TV app can update without rebuilding the
+      # server. Set KITSUNE_APK_GITHUB=off in .env to turn this off.
+      - KITSUNE_APK_GITHUB=${KITSUNE_APK_GITHUB:-sbl4ck/Kitsune@${KITSUNE_BRANCH:-claude/focused-albattani-rikkml}}
     # The image already contains the Kitsune TV APK (download page: /tv, direct
     # link: /apk). To serve a newer APK without rebuilding, uncomment this and
     # drop the .apk into ./tv-apk next to this file; the newest one wins.

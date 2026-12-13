@@ -1,5 +1,5 @@
 import { promises as fs } from "node:fs";
-import { findTvApk } from "@/lib/tv-apk";
+import { ensureLocalFile, findTvApk } from "@/lib/tv-apk";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -23,10 +23,18 @@ async function serve(withBody: boolean): Promise<Response> {
     "Last-Modified": apk.modified.toUTCString(),
   };
   if (!withBody) return new Response(null, { status: 200, headers });
-  // APKs are a few MB, so reading the whole file is cheap and simpler than
-  // streaming it.
-  const body = new Uint8Array(await fs.readFile(apk.file));
-  return new Response(body, { status: 200, headers });
+  try {
+    // A newer APK found on GitHub is downloaded once, then served from disk.
+    // APKs are a few MB, so reading the whole file is cheap.
+    const body = new Uint8Array(await fs.readFile(await ensureLocalFile(apk)));
+    return new Response(body, { status: 200, headers });
+  } catch (err) {
+    console.error("[apk] could not serve APK:", err);
+    return new Response("Could not fetch the Kitsune TV APK. Try again shortly.\n", {
+      status: 502,
+      headers: { "Content-Type": "text/plain; charset=utf-8" },
+    });
+  }
 }
 
 /** Direct APK download: http://<server>:3000/apk (type this into Downloader). */

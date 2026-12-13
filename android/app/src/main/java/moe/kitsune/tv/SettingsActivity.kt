@@ -12,6 +12,11 @@ import androidx.activity.ComponentActivity
 /** D-pad friendly screen to set the Kitsune server URL. */
 class SettingsActivity : ComponentActivity() {
 
+    companion object {
+        /** Result asking MainActivity to look for an app update now. */
+        const val RESULT_CHECK_UPDATES = RESULT_FIRST_USER + 1
+    }
+
     private lateinit var input: EditText
     private lateinit var error: TextView
 
@@ -39,6 +44,16 @@ class SettingsActivity : ComponentActivity() {
         findViewById<Button>(R.id.btn_cancel).apply {
             setOnClickListener { finish() }
             // On first run there is nothing to go back to.
+            visibility = if (current == null) View.GONE else View.VISIBLE
+        }
+
+        findViewById<TextView>(R.id.version).text =
+            getString(R.string.settings_version, BuildConfig.VERSION_NAME)
+        findViewById<Button>(R.id.btn_update).apply {
+            setOnClickListener {
+                setResult(RESULT_CHECK_UPDATES)
+                finish()
+            }
             visibility = if (current == null) View.GONE else View.VISIBLE
         }
 

@@ -18,4 +18,18 @@
     <string name="resumed_from">Resumed from %1$s</string>
     <string name="playback_error">Playback failed, trying another server…</string>
     <string name="blocked_url">Blocked a stream that does not come from your Kitsune server.</string>
+    <string name="settings_version">Kitsune TV %1$s</string>
+    <string name="settings_check_updates">Check for updates</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_none">Kitsune TV %1$s is up to date.</string>
+    <string name="update_check_failed">Couldn\'t check for updates. Is the server reachable?</string>
+    <string name="update_title">Update available: Kitsune TV %1$s</string>
+    <string name="update_message">You have %1$s. Update to %2$s now? Your server address and login are kept.</string>
+    <string name="update_now">Update</string>
+    <string name="update_later">Later</string>
+    <string name="update_downloading">Downloading Kitsune TV %1$s…</string>
+    <string name="update_failed">Update failed: %1$s</string>
+    <string name="update_permission_title">Allow Kitsune to install updates</string>
+    <string name="update_permission_message">Turn on Kitsune on the next screen, then press Back to finish the update.\n\nOn Fire TV this is Settings → My Fire TV → Developer options → Install unknown apps → Kitsune.</string>
+    <string name="update_open_settings">Open settings</string>
 </resources>

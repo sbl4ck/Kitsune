@@ -72,5 +72,19 @@
             style="@style/KitsuneButton"
             android:layout_marginStart="24dp"
             android:text="@string/settings_cancel" />
+
+        <Button
+            android:id="@+id/btn_update"
+            style="@style/KitsuneButton"
+            android:layout_marginStart="24dp"
+            android:text="@string/settings_check_updates" />
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/version"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="24dp"
+        android:textColor="#66FFFFFF"
+        android:textSize="14sp" />
 </LinearLayout>

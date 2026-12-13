@@ -151,12 +151,12 @@ The `android/` folder contains **Kitsune TV**, a native Android TV app (minimum 
 - **Arrows** move between items row by row. Rows scroll to follow focus, and Back returns focus to the item you opened.
 - **OK** opens the focused item. On a text field, OK opens the keyboard and Back closes it.
 - **Back** closes menus and dialogs first, then goes back a page. Press it twice on the home page to exit.
-- **Menu (☰)** changes the server address.
+- **Menu (☰)** opens the app settings: the server address and **Check for updates**.
 - **In the player:** OK pauses or resumes, and Left/Right seek 10 s. Hold them to seek faster (30 s, then 60 s steps). Up/Down show the controls.
 
 ### Get the APK
 
-- **From your Kitsune server** (easiest on Fire TV): the Docker image ships the APK. Open `http://<server-ip>:3000/tv` for a download page, or type `http://<server-ip>:3000/apk` into the **Downloader** app to download and install it directly. To serve a newer APK without rebuilding the image, uncomment the `tv-apk` volume in `docker-compose.yml` and put the `.apk` in `./tv-apk`. The newest APK in that folder or the image wins. The bundled copy lives in `tv/` in this repo.
+- **From your Kitsune server** (easiest on Fire TV): the Docker image ships the APK. Open `http://<server-ip>:3000/tv` for a download page, or type `http://<server-ip>:3000/apk` into the **Downloader** app to download and install it directly. To serve a newer APK without rebuilding the image, uncomment the `tv-apk` volume in `docker-compose.yml` and put the `.apk` in `./tv-apk`. The newest APK (by the version in its file name) in that folder, the image or the GitHub branch wins; see [Updates](#updates). The bundled copy lives in `tv/` in this repo.
 - **CI build**: every push that touches `android/` runs the **Android TV APK** workflow. Download the `kitsune-tv-apk` artifact from the workflow run. Pushing a `tv-v*` tag (e.g. `tv-v1.0.0`) also attaches the APKs to a GitHub release.
 - **Local build** (needs JDK 17 and the Android SDK):
 
@@ -177,12 +177,26 @@ The `android/` folder contains **Kitsune TV**, a native Android TV app (minimum 
 3. In Downloader, type `http://<server-ip>:3000/apk` and choose **Install**.
 4. Open Kitsune and enter `http://<server-ip>:3000` as the server.
 
-**With adb:** enable *Developer options → USB/Network debugging* (or "Install unknown apps") on the TV *Developer options → USB/Network debugging* (or "Install unknown apps") on the TV, then:
+**With adb:** enable *Developer options → USB/Network debugging* (or "Install unknown apps") on the TV, then:
 
 ```bash
 adb connect <tv-ip>:5555
 adb install kitsune-tv-<version>.apk
 ```
+
+### Updates
+
+From version 1.2.0 the app updates itself from your Kitsune server. When it starts, and every few hours after that, it asks the server's `/apk/version` for the newest version. If that version is newer, it offers **Update** or **Later** (Later waits a day). You can also check from **Menu → Check for updates**. The first time, Android asks you to allow Kitsune to install apps. On Fire TV that's Settings → My Fire TV → Developer options → Install unknown apps → Kitsune.
+
+The server offers the newest APK it finds in the image's `tv/` folder, in the `./tv-apk` volume, or on GitHub. With `KITSUNE_APK_GITHUB=owner/repo@branch` (set in `docker-compose.yml`), the server checks that branch's `tv/latest.json` every 5 minutes. A new APK committed there reaches the TVs without redeploying the server.
+
+To publish a new version:
+
+1. Raise `versionName`/`versionCode` in `android/app/build.gradle.kts` and build the release APK.
+2. Copy it to `tv/kitsune-tv-<version>.apk` and delete the old one.
+3. Run `npm run tv:manifest` and commit `tv/`. `npm run test:unit` checks that `tv/latest.json` matches the APK.
+
+Updates must be signed with the **same key** as the installed app; otherwise Android refuses them. Use your own keystore (below) so builds from any machine or CI keep the same key.
 
 ### Release signing (optional)
 

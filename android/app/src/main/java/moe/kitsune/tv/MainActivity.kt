@@ -45,17 +45,21 @@ class MainActivity : ComponentActivity() {
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var lastBackPress = 0L
+    private lateinit var updater: Updater
 
     private val queuedEvents = ArrayList<JSONObject>()
     private val eventListener: (JSONObject) -> Unit = { event -> deliverToWeb(event) }
 
     private val settingsLauncher =
-        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val url = Prefs.serverUrl(this)
             if (url == null) {
                 finish() // first run and the user backed out
             } else if (url != serverUrl) {
                 loadServer(url)
+                updater.check(url)
+            } else if (result.resultCode == SettingsActivity.RESULT_CHECK_UPDATES) {
+                updater.check(url, manual = true)
             }
         }
 
@@ -89,6 +93,7 @@ class MainActivity : ComponentActivity() {
         })
 
         PlaybackEvents.attach(eventListener)
+        updater = Updater(this)
 
         val url = Prefs.serverUrl(this)
         if (url == null) {
@@ -98,6 +103,8 @@ class MainActivity : ComponentActivity() {
         } else {
             serverUrl = url
         }
+        // Each cold start asks the server whether a newer app is available.
+        if (url != null && savedInstanceState == null) updater.check(url)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -321,6 +328,9 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         webView.onResume()
         webView.resumeTimers()
+        updater.onResume()
+        // Coming back after a long time (TV apps are rarely closed): check again.
+        if (!nativePlayerActive) updater.check(serverUrl)
     }
 
     override fun onPause() {
@@ -345,6 +355,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         PlaybackEvents.detach(eventListener)
+        updater.onDestroy()
         webView.apply {
             stopLoading()
             removeJavascriptInterface("KitsuneNative")
